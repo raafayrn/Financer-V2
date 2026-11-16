@@ -1,6 +1,9 @@
 import { describe, it, expect, beforeAll } from 'vitest';
 import request from 'supertest';
 import { createApp } from '../src/app';
+import { prisma } from '../src/prisma';
+import { env } from '../src/env';
+import { ingestRecord } from '../src/lib/ingestRecord';
 
 const app = createApp();
 
@@ -209,5 +212,92 @@ describe('isolamento', () => {
     expect(expenses.status).toBe(200);
     const found = JSON.stringify(expenses.body).includes('teste isolamento');
     expect(found).toBe(false);
+  });
+});
+
+describe('Pix recebido vira receita sozinho', () => {
+  const pixEmail = (nome: string, valor: string) => ({
+    source: 'email' as const,
+    subject: 'Você recebeu uma transferência pelo Pix',
+    from: 'todomundo@nubank.com.br',
+    body_text: `Você recebeu uma transferência pelo Pix de R$ ${valor} de ${nome} em 14/11/2026 às 22:15.`,
+    received_at: '2026-11-14T22:16:00-03:00',
+  });
+
+  it('cria Income no dia do Pix (fuso do app), sem passar pela fila', async () => {
+    const res = await request(app)
+      .post('/api/expenses/ingest')
+      .set('Authorization', `Bearer ${ingestToken}`)
+      .send(pixEmail('MARIA DA SILVA', '250,00'));
+
+    expect(res.status).toBe(201);
+    expect(res.body.status).toBe('income');
+    expect(res.body.expense.status).toBe('confirmed');
+    expect(res.body.message).toMatch(/receita/);
+
+    const row = await prisma.expenseIngestion.findUniqueOrThrow({ where: { id: res.body.expense.id } });
+    const income = await prisma.income.findUniqueOrThrow({ where: { id: row.incomeId! } });
+    expect(income.amount).toBe(25000);
+    expect(income.description).toBe('Pix de Maria da Silva');
+    // 22:15 em Brasília já é dia 15 em UTC — a receita tem que ficar no dia 14.
+    expect(income.date.toISOString().slice(0, 10)).toBe('2026-11-14');
+  });
+
+  it('remetente em PIX_IN_HOLD_SENDERS espera na fila', async () => {
+    env.pixInHoldSenders.push('Rafael Soares');
+    try {
+      const res = await request(app)
+        .post('/api/expenses/ingest')
+        .set('Authorization', `Bearer ${ingestToken}`)
+        .send(pixEmail('RAFAEL SOARES', '1.000,00'));
+      expect(res.body.status).toBe('created');
+      expect(res.body.expense.status).toBe('pending');
+    } finally {
+      env.pixInHoldSenders.length = 0;
+    }
+  });
+
+  it('o mesmo e-mail (Message-ID) nunca vira duas receitas', async () => {
+    const userId = (await prisma.ingestToken.findUniqueOrThrow({ where: { id: ingestTokenId } })).userId;
+    const before = await prisma.income.count({ where: { userId } });
+
+    const first = await ingestRecord(prisma, userId, pixEmail('ANA', '40,00'), { externalId: '<abc@nubank>' });
+    const again = await ingestRecord(prisma, userId, pixEmail('ANA', '40,00'), { externalId: '<abc@nubank>' });
+
+    expect(first.outcome).toBe('income');
+    expect(again.outcome).toBe('duplicate');
+    expect(await prisma.income.count({ where: { userId } })).toBe(before + 1);
+  });
+});
+
+describe('Transferência enviada vira despesa na Carteira', () => {
+  it('cria Expense na conta Carteira (Pix), no dia do envio', async () => {
+    const res = await request(app)
+      .post('/api/expenses/ingest')
+      .set('Authorization', `Bearer ${ingestToken}`)
+      .send({
+        source: 'email',
+        subject: 'Transferência realizada com sucesso',
+        from: 'todomundo@nubank.com.br',
+        body_text:
+          'Olá, Rafael.\n\nSua transferência para JOAO DA SILVA foi concluída com sucesso.\n\nValor Enviado:\nR$ 90,00\n14 NOV às 23:30',
+        received_at: '2026-11-14T23:31:00-03:00',
+      });
+
+    expect(res.status).toBe(201);
+    expect(res.body.status).toBe('expense');
+    expect(res.body.message).toMatch(/despesa/);
+
+    const row = await prisma.expenseIngestion.findUniqueOrThrow({ where: { id: res.body.expense.id } });
+    const expense = await prisma.expense.findUniqueOrThrow({
+      where: { id: row.expenseId! },
+      include: { account: true },
+    });
+    expect(expense.amount).toBe(9000);
+    expect(expense.description).toBe('Pix para Joao da Silva');
+    // 23:30 em Brasília já é dia 15 em UTC.
+    expect(expense.date.toISOString().slice(0, 10)).toBe('2026-11-14');
+    const wallet = await prisma.account.findFirst({ where: { userId: row.userId, kind: 'WALLET' } });
+    expect(expense.accountId).toBe(wallet?.id ?? null);
   });
 });

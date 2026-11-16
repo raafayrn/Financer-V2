@@ -6,6 +6,7 @@ import { startTelegramNotifier, stopTelegramNotifier } from './telegramNotifier'
 import { todayIso } from './lib/dates';
 import { currentYearMonth } from './lib/month';
 import { catchUpRecurringExpenses } from './lib/recurring';
+import { startEmailPoller, stopEmailPoller } from './emailPoller';
 
 // Permite conexões HTTPS através de proxies com certificado auto-assinado.
 // Só liga sob pedido explícito e nunca em produção: sem validação de
@@ -44,7 +45,10 @@ async function main() {
     console.log(`Fuso do app (APP_TZ): ${env.appTimeZone} — hoje = ${todayIso()}`);
     console.log(`Lançamento por chat: ${env.chatEnabled ? 'habilitado' : 'desabilitado'}`);
     console.log(`Bot do Telegram: ${env.telegramEnabled ? 'habilitado' : 'desabilitado'}`);
+    console.log(`Leitor de e-mail (transferências Pix): ${env.imapEnabled ? 'habilitado' : 'desabilitado'}`);
   });
+
+  if (env.imapEnabled) startEmailPoller();
 
   if (env.telegramEnabled) {
     startTelegramBot().catch((err) => console.error('Bot do Telegram encerrou com erro:', err));
@@ -59,6 +63,7 @@ async function main() {
     console.log('Encerrando...');
     stopTelegramBot();
     stopTelegramNotifier();
+    stopEmailPoller();
     clearInterval(recurringTimer);
     server.close();
     await prisma.$disconnect();

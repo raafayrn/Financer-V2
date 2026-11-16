@@ -2,7 +2,8 @@ import { Router } from 'express';
 import { prisma } from '../prisma';
 import { requireAuth } from '../auth/middleware';
 import { asyncHandler, HttpError, parseBody } from '../lib/http';
-import { centsToReais, reaisToCents } from '../lib/money';
+import { centsToReais } from '../lib/money';
+import { confirmIngestion } from '../lib/ingestRecord';
 import { ingestionConfirmSchema } from '../validation/schemas';
 
 export const ingestionsRouter = Router();
@@ -17,20 +18,6 @@ ingestionsRouter.use(requireAuth);
  * pelo mesmo caminho do lançamento manual — é nesse instante que o dinheiro
  * passa a contar no mês.
  */
-
-/** Em que conta o lançamento cai, pelo tipo que o parser identificou. */
-function accountKindForType(transactionType: string): 'CREDIT_CARD' | 'WALLET' | null {
-  switch (transactionType) {
-    case 'credit_purchase':
-      return 'CREDIT_CARD';
-    case 'pix_out':
-    case 'pix_in':
-      return 'WALLET';
-    // transfer/payment/unknown não têm conta óbvia: a tela pergunta.
-    default:
-      return null;
-  }
-}
 
 function serializeIngestion(row: {
   id: string;
@@ -116,69 +103,7 @@ ingestionsRouter.post(
     const userId = req.userId!;
     const row = await findOwnedPending(userId, req.params.id);
     const overrides = parseBody(ingestionConfirmSchema, req.body ?? {});
-
-    const amountCents =
-      overrides.amount !== undefined ? reaisToCents(overrides.amount) : row.amount;
-    if (amountCents === null) {
-      throw new HttpError(400, 'Informe o valor antes de confirmar.');
-    }
-
-    const description = overrides.description?.trim() || row.merchant;
-    if (!description) throw new HttpError(400, 'Informe a descrição antes de confirmar.');
-
-    const categoryId =
-      overrides.categoryId !== undefined ? overrides.categoryId : row.categoryId;
-    if (categoryId) {
-      const category = await prisma.category.findFirst({ where: { id: categoryId, userId } });
-      if (!category) throw new HttpError(400, 'Categoria inválida.');
-    }
-
-    // A data do lançamento sai da hora da COMPRA, não da hora em que o aviso
-    // chegou: um e-mail que chega depois da meia-noite não pode empurrar o
-    // gasto para o dia seguinte.
-    const baseDate = overrides.date
-      ? new Date(`${overrides.date}T12:00:00.000Z`)
-      : row.occurredAt ?? row.receivedAt;
-    const date = new Date(
-      `${baseDate.toISOString().slice(0, 10)}T12:00:00.000Z`,
-    );
-
-    let accountId = overrides.accountId ?? null;
-    if (accountId) {
-      const account = await prisma.account.findFirst({ where: { id: accountId, userId } });
-      if (!account) throw new HttpError(400, 'Conta inválida.');
-    } else {
-      const kind = accountKindForType(row.transactionType);
-      if (kind) {
-        const account = await prisma.account.findFirst({ where: { userId, kind } });
-        accountId = account?.id ?? null;
-      }
-    }
-
-    // Pix recebido é entrada, não despesa — vira Income.
-    const isIncome = row.transactionType === 'pix_in';
-
-    const result = await prisma.$transaction(async (tx) => {
-      if (isIncome) {
-        const income = await tx.income.create({
-          data: { userId, description, amount: amountCents, date, accountId },
-        });
-        const ingestion = await tx.expenseIngestion.update({
-          where: { id: row.id },
-          data: { status: 'confirmed', incomeId: income.id },
-        });
-        return { ingestion, expenseId: null, incomeId: income.id };
-      }
-
-      const expense = await tx.expense.create({
-        data: { userId, description, amount: amountCents, date, categoryId, accountId },
-      });
-      const ingestion = await tx.expenseIngestion.update({
-        where: { id: row.id },
-        data: { status: 'confirmed', expenseId: expense.id },
-      });
-      return { ingestion, expenseId: expense.id, incomeId: null };
-    });
+    const result = await confirmIngestion(prisma, userId, row, overrides);
 
     res.json({
       ingestion: serializeIngestion(result.ingestion),

@@ -664,6 +664,11 @@ model ExpenseIngestion {
   expenseId String?
   incomeId  String?
 
+  // Identidade do aviso na origem (Message-ID do e-mail lido por IMAP). O
+  // leitor varre a caixa de novo a cada volta; é esta chave única que impede
+  // o mesmo Pix de virar duas receitas.
+  externalId String?
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
@@ -674,6 +679,7 @@ model ExpenseIngestion {
   @@index([userId, status, occurredAt])
   // A busca da deduplicação varre a janela de tempo.
   @@index([userId, occurredAt])
+  @@unique([userId, externalId])
 }
 
 // Token de longa duração para os canais automáticos. O JWT da sessão expira

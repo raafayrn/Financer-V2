@@ -46,6 +46,28 @@ export const env = {
    * auto-assinado — NUNCA em produção: permite MITM na chave da API.
    */
   allowInsecureTls: flag('ALLOW_INSECURE_TLS', false),
+  /**
+   * Leitor IMAP dos avisos do banco (Pix recebido). Liga quando há usuário e
+   * senha de app. A caixa é aberta só para leitura: nada é marcado como lido,
+   * movido ou apagado.
+   */
+  imapHost: process.env.IMAP_HOST || 'imap.gmail.com',
+  imapPort: Number(process.env.IMAP_PORT || 993),
+  imapUser: process.env.IMAP_USER ?? '',
+  imapPassword: (process.env.IMAP_PASSWORD ?? '').replace(/\s+/g, ''),
+  imapMailbox: process.env.IMAP_MAILBOX || 'INBOX',
+  // Só e-mails cujo remetente contém isto são lidos.
+  imapFrom: process.env.IMAP_FROM || 'nubank.com.br',
+  imapPollSeconds: Math.max(30, Number(process.env.IMAP_POLL_SECONDS || 120)),
+  get imapEnabled(): boolean {
+    return this.imapUser.length > 0 && this.imapPassword.length > 0;
+  },
+  // Remetentes de Pix que NÃO viram receita sozinhos (vão para Pendentes):
+  // você mesmo vindo de outro banco, ou quem paga o salário fixo já lançado.
+  pixInHoldSenders: (process.env.PIX_IN_HOLD_SENDERS ?? '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean),
   // O chat em linguagem natural só fica disponível quando há chave configurada.
   get chatEnabled(): boolean {
     return this.anthropicApiKey.length > 0;

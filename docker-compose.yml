@@ -20,6 +20,13 @@ services:
       # Conta criada sozinha na primeira execução (o app não tem tela de login).
       DEFAULT_USER_NAME: "${DEFAULT_USER_NAME:-Rafael}"
       DEFAULT_USER_EMAIL: "${DEFAULT_USER_EMAIL:-eu@orbit.local}"
+      # Leitor de e-mail dos Pix recebidos (ver server/.env.example).
+      IMAP_HOST: "${IMAP_HOST:-imap.gmail.com}"
+      IMAP_USER: "${IMAP_USER:-}"
+      IMAP_PASSWORD: "${IMAP_PASSWORD:-}"
+      IMAP_MAILBOX: "${IMAP_MAILBOX:-INBOX}"
+      IMAP_FROM: "${IMAP_FROM:-nubank.com.br}"
+      PIX_IN_HOLD_SENDERS: "${PIX_IN_HOLD_SENDERS:-}"
     volumes:
       # Persiste o arquivo SQLite entre reinícios do container.
       - db-data:/data
