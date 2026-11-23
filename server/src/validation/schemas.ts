@@ -164,6 +164,11 @@ export const chatFileSchema = z.object({
   fileName: z.string().min(1),
 });
 
+// CSV da fatura do banco (base64) para conferir com os gastos do app.
+export const chatCompareInvoiceSchema = z.object({
+  fileBase64: z.string().min(1, 'Envie o CSV da fatura.'),
+});
+
 // ============================================================
 // Saúde — Treinos
 // ============================================================

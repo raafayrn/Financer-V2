@@ -1,11 +1,12 @@
 import { AnimatePresence, motion } from 'framer-motion';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import type { AccountKind } from '../../api/types';
 import { BrandIcon } from '../../components/BrandIcon';
 import { Dropdown } from '../../components/Dropdown';
-import { FilterIcon, RepeatIcon, TrashIcon } from '../../components/icons';
+import { DownloadIcon, FilterIcon, RepeatIcon, SearchIcon, TrashIcon } from '../../components/icons';
 import { RowMenu } from '../../components/RowMenu';
+import { buildFaturaCsv, downloadCsv, isCardExpense } from '../../lib/faturaCsv';
 import { springSheet } from '../../lib/motion';
 import { formatCurrency, monthName } from '../../utils/format';
 import { useFinancas } from './context';
@@ -23,6 +24,11 @@ const TYPE_FILTER_LABEL: Record<AccountKind, string> = {
 type LedgerItem =
   | { kind: 'expense'; data: FinancasCtx['expenses'][number] }
   | { kind: 'income'; data: FinancasCtx['incomes'][number] };
+
+/** Minúsculas e sem acento: "Farmácia" acha "farmacia". */
+function fold(s: string): string {
+  return s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+}
 
 const WEEKDAY = ['Domingo', 'Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado'];
 
@@ -57,13 +63,49 @@ export function LancamentosTab() {
     openModal,
     deleteExpense,
     deleteIncome,
+    year,
+    month,
   } = useFinancas();
+
+  const cardCount = expenses.filter((e) => isCardExpense(e, accountById)).length;
 
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
   const [typeFilter, setTypeFilter] = useState<TypeFilter>('all');
   const [recurringOnly, setRecurringOnly] = useState(false);
   const [sortMode, setSortMode] = useState<SortMode>('date-desc');
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [query, setQuery] = useState('');
+  const searchRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (searchOpen) searchRef.current?.focus();
+  }, [searchOpen]);
+
+  function closeSearch() {
+    setQuery('');
+    setSearchOpen(false);
+  }
+
+  // Cada palavra da busca tem de aparecer em algum lugar da linha (nome,
+  // categoria, conta ou valor) — "uber nov" acha "Uber *Trip" de novembro.
+  const terms = fold(query).split(/\s+/).filter(Boolean);
+  function matchesSearch(item: LedgerItem): boolean {
+    if (terms.length === 0) return true;
+    const d = item.data;
+    const cat =
+      item.kind === 'expense'
+        ? item.data.categoryId
+          ? categoryById.get(item.data.categoryId)?.name ?? ''
+          : 'sem categoria'
+        : 'receita';
+    const acc = d.accountId ? accountById.get(d.accountId)?.name ?? '' : 'sem conta';
+    const [, m, day] = d.date.split('-');
+    const haystack = fold(
+      [d.description, cat, acc, d.amount.toFixed(2).replace('.', ','), `${day}/${m}`].join(' '),
+    );
+    return terms.every((t) => haystack.includes(t.replace(/\./g, ',')));
+  }
 
   const ledger: LedgerItem[] = [
     ...expenses.map((data): LedgerItem => ({ kind: 'expense', data })),
@@ -81,6 +123,7 @@ export function LancamentosTab() {
   }
 
   let filtered = ledger.filter((item) => {
+    if (!matchesSearch(item)) return false;
     if (
       categoryFilter !== 'all' &&
       (item.kind !== 'expense' || item.data.categoryId !== categoryFilter)
@@ -221,11 +264,30 @@ export function LancamentosTab() {
               Fixas
             </Link>
             <button
+              className={`ms-btn${query ? ' ms-btn-on' : ''}`}
+              aria-expanded={searchOpen}
+              onClick={() => (searchOpen ? closeSearch() : setSearchOpen(true))}
+            >
+              <SearchIcon />
+              Buscar
+            </button>
+            <button
               className={`ms-btn${filtersActive ? ' ms-btn-on' : ''}`}
               onClick={() => setFiltersOpen((o) => !o)}
             >
               <FilterIcon />
               Filtros
+            </button>
+            <button
+              className="ms-btn"
+              title={`Baixar planilha da fatura do cartão de ${monthName(month).toLowerCase()} (CSV)`}
+              disabled={cardCount === 0}
+              onClick={() =>
+                downloadCsv(buildFaturaCsv(expenses, accountById, categoryById, year, month))
+              }
+            >
+              <DownloadIcon />
+              Planilha
             </button>
             <button
               className="ms-btn"
@@ -241,6 +303,29 @@ export function LancamentosTab() {
             </button>
           </div>
         </div>
+
+        {searchOpen && (
+          <div className="ms-search-row">
+            <SearchIcon />
+            <input
+              ref={searchRef}
+              type="search"
+              className="ms-search-input"
+              placeholder="Buscar por nome, categoria, conta ou valor"
+              aria-label="Buscar lançamentos"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape') closeSearch();
+              }}
+            />
+            {query && (
+              <span className="ms-muted ms-search-count">
+                {filtered.length} {filtered.length === 1 ? 'resultado' : 'resultados'}
+              </span>
+            )}
+          </div>
+        )}
 
         <AnimatePresence initial={false}>
           {filtersOpen && (
@@ -337,7 +422,9 @@ export function LancamentosTab() {
           <p className="empty">
             {ledger.length === 0
               ? 'Nenhum lançamento neste mês.'
-              : 'Nenhum lançamento com esses filtros.'}
+              : query
+                ? `Nada encontrado para "${query.trim()}" neste mês.`
+                : 'Nenhum lançamento com esses filtros.'}
           </p>
         ) : grouped ? (
           groups.map((g) => (

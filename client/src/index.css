@@ -1056,6 +1056,103 @@ select option {
   font-weight: 700;
 }
 
+/* Escolha do CSV e conferência da fatura */
+.chat-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+.chat-compare {
+  max-width: 100%;
+  width: 100%;
+  gap: 6px;
+}
+.chat-compare-summary {
+  margin: 4px 0 0;
+  display: grid;
+  gap: 2px;
+}
+.chat-compare-summary > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+.chat-compare-summary dt { color: var(--text-muted); }
+.chat-compare-summary dd {
+  margin: 0;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.chat-compare-group {
+  border-top: 0.5px solid var(--border);
+  padding-top: 6px;
+}
+.chat-compare-group summary {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  cursor: pointer;
+  font-weight: 700;
+  list-style: none;
+  padding: 2px 0;
+}
+.chat-compare-group summary::-webkit-details-marker { display: none; }
+.chat-compare-group summary::before {
+  content: '▸';
+  color: var(--text-muted);
+  margin-right: -2px;
+  transition: transform 0.15s;
+}
+.chat-compare-group[open] summary::before { transform: rotate(90deg); }
+.chat-compare-group summary > span:first-of-type { flex: 1; }
+.chat-compare-count { font-variant-numeric: tabular-nums; }
+.chat-compare-group ul {
+  list-style: none;
+  margin: 4px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 4px;
+}
+.chat-compare-group li {
+  display: grid;
+  grid-template-columns: auto 1fr auto auto;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.8rem;
+  min-height: 28px;
+}
+.chat-compare-date {
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+.chat-compare-desc {
+  overflow-wrap: anywhere;
+}
+.chat-compare-desc em {
+  color: var(--text-muted);
+  font-style: normal;
+}
+.chat-compare-amount {
+  text-align: right;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.chat-compare-btn {
+  padding: 3px 10px;
+  font-size: 0.75rem;
+}
+.chat-compare-done {
+  font-size: 0.75rem;
+  color: var(--ok);
+  font-weight: 700;
+}
+.chat-compare-hint {
+  margin: 2px 0 0;
+  font-size: 0.75rem;
+  color: var(--text-muted);
+}
+
 .chat-input-row {
   display: flex;
   align-items: center;

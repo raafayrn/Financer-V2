@@ -166,6 +166,37 @@ export type ChatImageParseResult =
   | { ok: true; previews: ChatPreview[] }
   | { ok: false; message: string };
 
+/** Linha do CSV da fatura do banco, já normalizada pelo servidor. */
+export interface InvoiceCompareLine {
+  date: string;
+  description: string;
+  amount: number; // reais
+  installment: string | null; // "2/3"
+}
+
+export interface InvoiceCompareAppLine {
+  id: string;
+  date: string;
+  description: string;
+  amount: number;
+}
+
+export interface InvoiceComparison {
+  ok: true;
+  period: { start: string; end: string };
+  invoice: { count: number; total: number };
+  matchedCount: number;
+  matchedTotal: number;
+  missingInApp: InvoiceCompareLine[];
+  onlyInApp: InvoiceCompareAppLine[];
+  amountMismatch: { invoice: InvoiceCompareLine; app: InvoiceCompareAppLine }[];
+  credits: InvoiceCompareLine[];
+  creditsTotal: number;
+  paymentsCount: number;
+}
+
+export type InvoiceCompareResult = InvoiceComparison | { ok: false; message: string };
+
 export interface ChatAskResult {
   answer: string;
 }

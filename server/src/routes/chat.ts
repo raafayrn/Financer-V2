@@ -6,6 +6,7 @@ import { requireAuth } from '../auth/middleware';
 import { asyncHandler, HttpError, parseBody } from '../lib/http';
 import {
   chatAskSchema,
+  chatCompareInvoiceSchema,
   chatFileSchema,
   chatImageSchema,
   chatInvoicePdfSchema,
@@ -25,6 +26,16 @@ import { PDFParse } from 'pdf-parse';
 import { decodeText, parseOfxExpenses } from '../lib/statementParsers';
 import { buildFinancialContext } from '../lib/financialContext';
 import { currentYearMonth } from '../lib/month';
+import { centsToReais } from '../lib/money';
+import {
+  compareInvoice,
+  InvoiceCsvError,
+  invoicePeriod,
+  parseInvoiceCsv,
+  shiftIso,
+  type AppLine,
+  type InvoiceLine,
+} from '../lib/invoiceCompare';
 import { todayIso } from '../lib/dates';
 import type { ParsedExpense } from '../services/claude';
 
@@ -329,6 +340,92 @@ chatRouter.post(
     res.json({
       ok: false,
       message: 'Formato de arquivo não suportado. Envie uma foto, PDF, CSV ou OFX.',
+    });
+  }),
+);
+
+/**
+ * Confere o CSV da fatura do Nubank com os gastos de cartão lançados no app.
+ * Não usa IA (funciona sem a chave da Anthropic) e não salva nada: devolve o
+ * que bate, o que falta no app, o que só existe no app e o que diverge.
+ * POST /api/chat/compare-invoice  { fileBase64 }
+ */
+chatRouter.post(
+  '/compare-invoice',
+  asyncHandler(async (req, res) => {
+    const { fileBase64 } = parseBody(chatCompareInvoiceSchema, req.body);
+    const userId = req.userId!;
+
+    let invoiceLines: InvoiceLine[];
+    try {
+      invoiceLines = parseInvoiceCsv(decodeText(Buffer.from(fileBase64, 'base64')));
+    } catch (err) {
+      if (err instanceof InvoiceCsvError) {
+        res.json({ ok: false, message: err.message });
+        return;
+      }
+      throw err;
+    }
+
+    // Folga em volta do período: fixos ficam no dia 1 e o banco cobra no dia
+    // da assinatura; parcelas e lançamentos por e-mail andam alguns dias.
+    const period = invoicePeriod(invoiceLines);
+    const from = new Date(`${shiftIso(period.start, -45)}T00:00:00.000Z`);
+    const to = new Date(`${shiftIso(period.end, 46)}T00:00:00.000Z`);
+
+    const [expenses, accounts] = await Promise.all([
+      prisma.expense.findMany({
+        where: { userId, date: { gte: from, lt: to } },
+        orderBy: [{ date: 'asc' }, { createdAt: 'asc' }],
+      }),
+      prisma.account.findMany({ where: { userId }, select: { id: true, kind: true } }),
+    ]);
+    // Gasto de cartão = sem conta ou conta de cartão (mesma regra do Resumo).
+    const kindById = new Map(accounts.map((a) => [a.id, a.kind]));
+    const appLines: AppLine[] = expenses
+      .filter((e) => {
+        const kind = e.accountId ? kindById.get(e.accountId) : undefined;
+        return kind !== 'FOOD_VOUCHER' && kind !== 'WALLET';
+      })
+      .map((e) => ({
+        id: e.id,
+        date: e.date.toISOString().slice(0, 10),
+        description: e.description,
+        cents: e.amount,
+        installmentNo: e.installmentNo,
+        installmentTotal: e.installmentTotal,
+        fixed: e.recurring || e.recurringExpenseId !== null,
+      }));
+
+    const result = compareInvoice(invoiceLines, appLines);
+
+    const inv = (l: InvoiceLine) => ({
+      date: l.date,
+      description: l.title,
+      amount: centsToReais(l.cents),
+      installment: l.installmentNo ? `${l.installmentNo}/${l.installmentTotal}` : null,
+    });
+    const app = (l: AppLine) => ({
+      id: l.id,
+      date: l.date,
+      description: l.description,
+      amount: centsToReais(l.cents),
+    });
+    const sum = (xs: { cents: number }[]) => xs.reduce((acc, x) => acc + x.cents, 0);
+    const purchases = invoiceLines.filter((l) => l.cents > 0);
+
+    res.json({
+      ok: true,
+      period: result.period,
+      invoice: { count: purchases.length, total: centsToReais(sum(purchases)) },
+      matchedCount: result.matched.length,
+      matchedTotal: centsToReais(sum(result.matched.map((m) => m.invoice))),
+      missingInApp: result.missingInApp.map(inv),
+      onlyInApp: result.onlyInApp.map(app),
+      amountMismatch: result.amountMismatch.map((m) => ({ invoice: inv(m.invoice), app: app(m.app) })),
+      credits: result.credits.map(inv),
+      creditsTotal: centsToReais(sum(result.credits)),
+      paymentsCount: result.payments.length,
     });
   }),
 );

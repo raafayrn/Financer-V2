@@ -1,9 +1,15 @@
 import { AnimatePresence, motion } from 'framer-motion';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { api, ApiError } from '../api/client';
-import type { ChatIncomePreview, ChatPreview } from '../api/types';
+import type {
+  ChatIncomePreview,
+  ChatPreview,
+  InvoiceCompareLine,
+  InvoiceComparison,
+} from '../api/types';
 import { formatCurrency } from '../utils/format';
 import { springBouncy, springSheet, springTap } from '../lib/motion';
+import { InvoiceComparisonCard } from './InvoiceComparisonCard';
 
 interface Props {
   /** Fechar o painel (botão ×, Esc). */
@@ -39,7 +45,21 @@ interface IncomeCard {
   saved?: boolean;
 }
 
-type ChatMessage = TextMessage | ExpenseCard | IncomeCard;
+/** CSV anexado: conferir com o app ou importar os lançamentos? */
+interface CsvChoice {
+  kind: 'csv-choice';
+  role: 'assistant';
+  file: { base64: string; mimeType: string; name: string };
+  chosen?: 'compare' | 'import';
+}
+
+interface ComparisonCard {
+  kind: 'comparison';
+  role: 'assistant';
+  result: InvoiceComparison;
+}
+
+type ChatMessage = TextMessage | ExpenseCard | IncomeCard | CsvChoice | ComparisonCard;
 
 function CloseIcon() {
   return (
@@ -216,11 +236,35 @@ export function ChatPanel({ onClose, onSaved, onPreviews, pending }: Props) {
 
     const icon = file.type.startsWith('image/') ? '📷' : '📎';
     addMessage({ kind: 'text', role: 'user', text: `${icon} ${file.name}` });
-    setLoading(true);
 
+    // CSV pode ser a fatura do banco para conferir — pergunta antes de importar.
+    const isCsv = file.name.toLowerCase().endsWith('.csv') || file.type.includes('csv');
+    if (isCsv) {
+      try {
+        const base64 = await fileToBase64(file);
+        addMessage({
+          kind: 'csv-choice',
+          role: 'assistant',
+          file: { base64, mimeType: file.type || 'text/csv', name: file.name },
+        });
+      } catch {
+        addMessage({ kind: 'text', role: 'assistant', text: 'Não foi possível ler o arquivo.' });
+      }
+      return;
+    }
+
+    setLoading(true);
     try {
-      const base64 = await fileToBase64(file);
-      const result = await api.chatParseFile(base64, file.type, file.name);
+      await importFile(await fileToBase64(file), file.type, file.name);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  /** Extrai lançamentos do arquivo e abre a tela de confirmação. */
+  async function importFile(base64: string, mimeType: string, name: string) {
+    try {
+      const result = await api.chatParseFile(base64, mimeType, name);
       if (result.ok) {
         addMessage({
           kind: 'text',
@@ -238,8 +282,55 @@ export function ChatPanel({ onClose, onSaved, onPreviews, pending }: Props) {
         role: 'assistant',
         text: err instanceof ApiError ? err.message : 'Erro ao processar o arquivo.',
       });
+    }
+  }
+
+  async function handleCsvChoice(msg: CsvChoice, index: number, choice: 'compare' | 'import') {
+    setMessages((prev) =>
+      prev.map((m, i) => (i === index && m.kind === 'csv-choice' ? { ...m, chosen: choice } : m)),
+    );
+    setLoading(true);
+    try {
+      if (choice === 'import') {
+        await importFile(msg.file.base64, msg.file.mimeType, msg.file.name);
+        return;
+      }
+      const result = await api.chatCompareInvoice(msg.file.base64);
+      if (result.ok) {
+        addMessage({ kind: 'comparison', role: 'assistant', result });
+      } else {
+        addMessage({ kind: 'text', role: 'assistant', text: result.message });
+      }
+    } catch (err) {
+      addMessage({
+        kind: 'text',
+        role: 'assistant',
+        text: err instanceof ApiError ? err.message : 'Erro ao conferir a fatura.',
+      });
     } finally {
       setLoading(false);
+    }
+  }
+
+  /** "Lançar" na conferência: vira gasto de cartão (sem conta = cartão). */
+  async function launchFromInvoice(line: InvoiceCompareLine) {
+    try {
+      await api.createExpense({
+        description: line.description,
+        amount: line.amount,
+        date: line.date,
+        categoryId: null,
+        accountId: null,
+        recurring: false,
+      });
+      onSaved();
+    } catch (err) {
+      addMessage({
+        kind: 'text',
+        role: 'assistant',
+        text: err instanceof ApiError ? err.message : 'Erro ao lançar.',
+      });
+      throw err;
     }
   }
 
@@ -276,7 +367,8 @@ export function ChatPanel({ onClose, onSaved, onPreviews, pending }: Props) {
                 Exemplos:<br />
                 <em>"gastei 50 no mercado"</em><br />
                 <em>"vendi 3 monsters a 11 reais"</em><br />
-                <em>"quanto gastei esse mês?"</em>
+                <em>"quanto gastei esse mês?"</em><br />
+                Anexe o CSV da fatura do Nubank para conferir com o app.
               </div>
             )}
             <AnimatePresence initial={false}>
@@ -313,6 +405,37 @@ export function ChatPanel({ onClose, onSaved, onPreviews, pending }: Props) {
                       </button>
                     )}
                   </div>
+                )}
+                {msg.kind === 'csv-choice' && (
+                  <div className="chat-card">
+                    <div className="chat-card-label">{msg.file.name}</div>
+                    <div className="chat-card-desc">O que faço com esse CSV?</div>
+                    {msg.chosen ? (
+                      <div className="chat-card-meta">
+                        {msg.chosen === 'compare' ? 'Conferir com o app' : 'Importar lançamentos'}
+                      </div>
+                    ) : (
+                      <div className="chat-card-actions">
+                        <button
+                          className="btn-primary btn-sm"
+                          disabled={loading}
+                          onClick={() => void handleCsvChoice(msg, i, 'compare')}
+                        >
+                          Conferir com o app
+                        </button>
+                        <button
+                          className="ms-btn"
+                          disabled={loading}
+                          onClick={() => void handleCsvChoice(msg, i, 'import')}
+                        >
+                          Importar lançamentos
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
+                {msg.kind === 'comparison' && (
+                  <InvoiceComparisonCard result={msg.result} onLaunch={launchFromInvoice} />
                 )}
                 {msg.kind === 'income-card' && (
                   <div className="chat-card chat-card-income">

@@ -319,7 +319,16 @@ body {
 }
 .ms-card-head-plain { border-bottom: none; padding-bottom: 4px; }
 .ms-card-title { font-size: 15px; font-weight: 600; margin: 0; }
-.ms-card-actions { margin-left: auto; display: flex; align-items: center; gap: 8px; }
+.ms-card-actions {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  /* Muitos botões (Lançamentos) quebram linha em vez de vazar do card. */
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  min-width: 0;
+}
 .ms-card-body { padding: 16px; }
 
 /* Linha de lista: logo + nome + categoria + conta + valor + chevron */
@@ -480,6 +489,29 @@ body {
   gap: 12px;
   padding: 14px 16px;
 }
+/* Busca de lançamentos (abre pelo botão "Buscar") */
+.ms-search-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--border);
+  color: var(--text-muted);
+}
+.ms-search-row > svg { width: 18px; height: 18px; flex: none; stroke: currentColor; fill: none; }
+.ms-search-input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  color: var(--text);
+  font-size: 16px; /* 16px: o iPhone não dá zoom ao focar */
+  padding: 4px 0;
+  outline: none;
+}
+.ms-search-count { flex: none; font-size: 13px; }
+/* O "x" nativo sai azul em alguns navegadores; fecha-se pelo botão Buscar ou Esc. */
+.ms-search-input::-webkit-search-cancel-button { -webkit-appearance: none; appearance: none; }
 .ms-filter-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .ms-filter-row > .ms-label { min-width: 110px; }
 
@@ -534,7 +566,7 @@ body {
 /* O cabecalho do card (titulo + 3 botoes) nao cabe numa linha no celular. */
 @media (max-width: 879px) {
   .ms-card-head { flex-wrap: wrap; row-gap: 8px; padding: 12px; }
-  .ms-card-actions { margin-left: 0; flex-basis: 100%; flex-wrap: wrap; }
+  .ms-card-actions { margin-left: 0; flex-basis: 100%; flex-wrap: wrap; justify-content: flex-start; }
   .ms-card-body { padding: 12px; }
 }
 

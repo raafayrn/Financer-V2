@@ -1,4 +1,5 @@
 import type {
+  InvoiceCompareResult,
   BackgroundPreset,
   BackgroundSetting,
   Account,
@@ -282,6 +283,11 @@ export const api = {
     request<ChatImageParseResult>('/chat/parse-file', {
       method: 'POST',
       body: JSON.stringify({ fileBase64, mimeType, fileName }),
+    }),
+  chatCompareInvoice: (fileBase64: string) =>
+    request<InvoiceCompareResult>('/chat/compare-invoice', {
+      method: 'POST',
+      body: JSON.stringify({ fileBase64 }),
     }),
   chatAsk: (question: string) =>
     request<ChatAskResult>('/chat/ask', {
