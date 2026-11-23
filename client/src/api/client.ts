@@ -10,6 +10,7 @@ import type {
   BodyMetricInput,
   Category,
   ChatAskResult,
+  ChatFileParseResult,
   ChatImageParseResult,
   ChatMessageResult,
   ChatParseResult,
@@ -280,7 +281,7 @@ export const api = {
       body: JSON.stringify({ pdfBase64 }),
     }),
   chatParseFile: (fileBase64: string, mimeType: string, fileName: string) =>
-    request<ChatImageParseResult>('/chat/parse-file', {
+    request<ChatFileParseResult>('/chat/parse-file', {
       method: 'POST',
       body: JSON.stringify({ fileBase64, mimeType, fileName }),
     }),

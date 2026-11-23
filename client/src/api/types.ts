@@ -201,9 +201,29 @@ export interface ChatAskResult {
   answer: string;
 }
 
+/** Compromisso que o assistente leu de uma mensagem ou print, antes de ir para a agenda. */
+export interface ChatEventPreview {
+  /** 'exam' vai para Estudos ("Próximas provas"); 'event', para a agenda. */
+  kind: 'event' | 'exam';
+  title: string;
+  date: string;
+  time: string | null;
+  notes: string | null;
+  category: AgendaEventCategory;
+  /** Só para prova: matéria cadastrada que a IA reconheceu. */
+  subjectId: string | null;
+}
+
+/** Anexo do chat: imagem pode virar despesas ou eventos; PDF/CSV/OFX só despesas. */
+export type ChatFileParseResult =
+  | { ok: true; previews: ChatPreview[] }
+  | { ok: true; eventPreviews: ChatEventPreview[] }
+  | { ok: false; message: string };
+
 export type ChatMessageResult =
   | { ok: true; intent: 'despesa'; preview: ChatPreview }
   | { ok: true; intent: 'receita'; incomePreview: ChatIncomePreview }
+  | { ok: true; intent: 'evento'; eventPreview: ChatEventPreview }
   | { ok: true; intent: 'pergunta'; answer: string }
   | { ok: false; message: string };
 

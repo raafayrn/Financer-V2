@@ -9,13 +9,30 @@ export interface ParsedExpense {
   aviso: string | null;
 }
 
+export type AgendaCategoria = 'CONSULTA' | 'EVENTO' | 'COMPROMISSO' | 'LEMBRETE' | 'OUTRO';
+
+/** Evento de agenda lido de uma mensagem ou de um print. `data` null = sem data clara. */
+export interface ParsedEvent {
+  titulo: string;
+  data: string | null;
+  hora: string | null;
+  categoria: AgendaCategoria;
+  notas: string | null;
+  /** Prova/avaliação: vai para Estudos em vez da agenda. */
+  prova: boolean;
+  /** Matéria cadastrada que a IA associou à prova (nome exato) ou null. */
+  materia: string | null;
+}
+
 export interface ClassifiedMessage {
-  intent: 'despesa' | 'receita' | 'pergunta' | 'desconhecido';
+  intent: 'despesa' | 'receita' | 'evento' | 'pergunta' | 'desconhecido';
   valor: number | null;
   descricao: string;
   categoria: string | null;
   data: string;
   aviso: string | null;
+  /** Só vem preenchido quando intent = 'evento'. */
+  evento: ParsedEvent | null;
 }
 
 let client: Anthropic | null = null;
@@ -47,7 +64,33 @@ async function ask(system: string, userPrompt: string): Promise<string> {
 
 function parseJson(text: string): unknown {
   const clean = text.replace(/^```(?:json)?\n?/i, '').replace(/\n?```$/i, '').trim();
-  return JSON.parse(clean);
+  try {
+    return JSON.parse(clean);
+  } catch (err) {
+    // Às vezes o modelo escreve uma explicação antes ou depois do JSON:
+    // pega só o primeiro objeto completo.
+    const obj = firstJsonObject(clean);
+    if (obj === null) throw err;
+    return JSON.parse(obj);
+  }
+}
+
+/** Primeiro `{...}` balanceado do texto, respeitando chaves dentro de strings. */
+function firstJsonObject(text: string): string | null {
+  const start = text.indexOf('{');
+  if (start < 0) return null;
+  let depth = 0;
+  let inString = false;
+  for (let i = start; i < text.length; i++) {
+    const ch = text[i];
+    if (inString) {
+      if (ch === '\\') i++;
+      else if (ch === '"') inString = false;
+    } else if (ch === '"') inString = true;
+    else if (ch === '{') depth++;
+    else if (ch === '}' && --depth === 0) return text.slice(start, i + 1);
+  }
+  return null;
 }
 
 function toParsedExpense(raw: unknown, today: string): ParsedExpense {
@@ -58,6 +101,152 @@ function toParsedExpense(raw: unknown, today: string): ParsedExpense {
     categoria: typeof p.categoria === 'string' ? p.categoria : null,
     data: typeof p.data === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(p.data) ? p.data : today,
     aviso: typeof p.aviso === 'string' ? p.aviso : null,
+  };
+}
+
+const AGENDA_CATEGORIAS: AgendaCategoria[] = ['CONSULTA', 'EVENTO', 'COMPROMISSO', 'LEMBRETE', 'OUTRO'];
+const WEEKDAYS_PT = ['domingo', 'segunda-feira', 'terça-feira', 'quarta-feira', 'quinta-feira', 'sexta-feira', 'sábado'];
+
+/** "2026-11-23" -> "2026-11-23 (segunda-feira)": o dia da semana ajuda a resolver "sexta que vem". */
+function todayWithWeekday(today: string): string {
+  const weekday = WEEKDAYS_PT[new Date(`${today}T12:00:00Z`).getUTCDay()];
+  return `${today} (${weekday})`;
+}
+
+/**
+ * Os próximos 14 dias com o dia da semana. Sem a tabela o modelo erra conta
+ * de calendário ("sexta que vem" virava sábado).
+ */
+function upcomingDays(today: string, count = 14): string {
+  const base = new Date(`${today}T12:00:00Z`);
+  return Array.from({ length: count }, (_, i) => {
+    const d = new Date(base.getTime() + i * 86_400_000);
+    return `${d.toISOString().slice(0, 10)} ${WEEKDAYS_PT[d.getUTCDay()]}`;
+  }).join('; ');
+}
+
+/** Regras de data e categoria comuns ao texto e à imagem. */
+function eventRules(today: string, subjects: string[]): string[] {
+  const subjectList = subjects.length > 0 ? subjects.map((s) => `"${s}"`).join(', ') : '(nenhuma cadastrada)';
+  return [
+    'prova: true quando for prova, avaliação, teste, simulado, P1/P2/AV1, exame final de uma disciplina; senão false. Prova usa categoria COMPROMISSO.',
+    `materia: só quando prova = true. Escolha APENAS entre as matérias do usuário: ${subjectList}. Use o nome exatamente como listado, só se o texto citar a MESMA disciplina, pelo nome ou abreviação (ex.: "cálculo" ou "cálculo 2" -> "Cálculo Diferencial e Integral II"; "estática" -> "Estática em Engenharia"). Área genérica NÃO casa com disciplina específica: "matemática" não é "Cálculo", "física" não é "Estática". Na dúvida, null.`,
+    `A data de hoje é ${todayWithWeekday(today)}.`,
+    `Calendário dos próximos dias (use para dias da semana): ${upcomingDays(today)}.`,
+    '"Sexta", "sexta que vem" ou "na sexta" = a próxima sexta-feira depois de hoje; "semana que vem na terça" = a terça da semana seguinte.',
+    'Datas sem ano ("30 de novembro", "25/11") são a PRÓXIMA ocorrência a partir de hoje (hoje conta). "Dia 30" sem mês: este mês se ainda não passou, senão o próximo.',
+    'Resolva também "amanhã", "depois de amanhã", "daqui a 10 dias".',
+    'hora no formato HH:MM 24h ("14 horas", "2 da tarde", "14h" = "14:00"); null se não houver hora.',
+    'categoria: CONSULTA (médico, dentista, exame, terapia), COMPROMISSO (reunião, entrevista, prova, aula extra, entrega de trabalho), EVENTO (festa, show, aniversário, viagem), LEMBRETE (pagar, renovar, ligar, vencimento), OUTRO.',
+    'titulo: curto e útil na agenda, ex.: "Consulta com Dr. Fulano", "Prova de matemática". Não inclua data nem hora no título.',
+    'notas: detalhes que ajudam no dia (local, endereço, o que levar, conteúdo da prova); null se não houver. Não repita data, hora nem o nome da pessoa a quem a mensagem é dirigida.',
+  ];
+}
+
+function toParsedEvent(raw: unknown, subjects: string[]): ParsedEvent {
+  const p = (raw ?? {}) as Record<string, unknown>;
+  const hora = typeof p.hora === 'string' ? p.hora.trim() : '';
+  const horaMatch = /^(\d{1,2}):(\d{2})$/.exec(hora);
+  const validHora =
+    horaMatch && Number(horaMatch[1]) < 24 && Number(horaMatch[2]) < 60
+      ? `${horaMatch[1].padStart(2, '0')}:${horaMatch[2]}`
+      : null;
+  const data =
+    typeof p.data === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(p.data) && !Number.isNaN(Date.parse(p.data))
+      ? p.data
+      : null;
+  const notas = typeof p.notas === 'string' && p.notas.trim() ? p.notas.trim().slice(0, 500) : null;
+  return {
+    titulo: typeof p.titulo === 'string' ? p.titulo.trim().slice(0, 160) : '',
+    data,
+    hora: validHora,
+    categoria: AGENDA_CATEGORIAS.includes(p.categoria as AgendaCategoria)
+      ? (p.categoria as AgendaCategoria)
+      : 'OUTRO',
+    notas,
+    prova: p.prova === true,
+    // Só aceita nome que existe de fato; o modelo às vezes inventa ("Matemática").
+    materia:
+      p.prova === true && typeof p.materia === 'string' && subjects.includes(p.materia)
+        ? p.materia
+        : null,
+  };
+}
+
+/**
+ * Lê uma imagem anexada no chat. Pode ser um comprovante (vira despesas) ou
+ * um print com data marcada — mensagem de consultório, cronograma de provas,
+ * convite — que vira eventos de agenda. O modelo decide qual dos dois é.
+ */
+export async function parseImageForAssistant(
+  imageBase64: string,
+  mimeType: string,
+  categories: string[],
+  today: string,
+  subjects: string[] = [],
+): Promise<
+  | { tipo: 'despesas'; expenses: ParsedExpense[]; aviso: string | null }
+  | { tipo: 'eventos'; events: ParsedEvent[]; aviso: string | null }
+> {
+  const system = [
+    'Você recebe uma imagem enviada ao assistente de um app pessoal de finanças e agenda, e decide o que ela é:',
+    '- "despesas": nota fiscal, cupom, comprovante de pagamento/Pix, fatura — algo que registra dinheiro gasto.',
+    '- "eventos": print de conversa, e-mail, cartaz, cronograma ou calendário que informa algo marcado para uma data (consulta, prova, reunião, festa, vencimento).',
+    'Se for comprovante de pagamento de algo que tem data (ex.: ingresso pago), é "despesas".',
+    '',
+    'Para "despesas":',
+    `- A data de hoje é ${today}. Se a imagem não tiver data legível, use hoje.`,
+    '- Se houver várias compras distintas, retorne um lançamento para cada uma.',
+    '- Escolha a categoria APENAS entre as listadas abaixo. Se nenhuma se encaixar, use null.',
+    'Categorias:', categoryContext(categories),
+    '',
+    'Para "eventos":',
+    '- Retorne um evento para cada compromisso distinto (um cronograma com 3 provas = 3 eventos).',
+    ...eventRules(today, subjects).map((r) => `- ${r}`),
+    '- data null se a imagem não deixar a data clara.',
+    '',
+    'Responda SOMENTE com JSON, num destes formatos:',
+    '{"tipo": "despesas", "lancamentos": [{"valor": number, "descricao": string, "categoria": string|null, "data": "AAAA-MM-DD"}], "aviso": string|null}',
+    '{"tipo": "eventos", "eventos": [{"titulo": string, "data": "AAAA-MM-DD"|null, "hora": "HH:MM"|null, "categoria": "CONSULTA"|"EVENTO"|"COMPROMISSO"|"LEMBRETE"|"OUTRO", "notas": string|null, "prova": boolean, "materia": string|null}], "aviso": string|null}',
+    'Se não reconhecer nada útil, use "despesas" com lancamentos vazio e explique em aviso.',
+  ].join('\n');
+
+  const msg = await getClient().messages.create({
+    model: 'claude-haiku-4-5-20251001',
+    max_tokens: 2048,
+    system,
+    messages: [{
+      role: 'user',
+      content: [
+        { type: 'image', source: { type: 'base64', media_type: mimeType as 'image/jpeg', data: imageBase64 } },
+        { type: 'text', text: 'O que há nesta imagem para lançar no app?' },
+      ],
+    }],
+  });
+
+  const block = msg.content[0];
+  if (block.type !== 'text') throw new Error('Claude não retornou texto.');
+  const parsed = parseJson(block.text) as {
+    tipo?: unknown;
+    lancamentos?: unknown[];
+    eventos?: unknown[];
+    aviso?: unknown;
+  };
+  const aviso = typeof parsed.aviso === 'string' ? parsed.aviso : null;
+
+  if (parsed.tipo === 'eventos') {
+    return {
+      tipo: 'eventos',
+      events: Array.isArray(parsed.eventos) ? parsed.eventos.map((e) => toParsedEvent(e, subjects)) : [],
+      aviso,
+    };
+  }
+  return {
+    tipo: 'despesas',
+    expenses: Array.isArray(parsed.lancamentos)
+      ? parsed.lancamentos.map((item) => toParsedExpense(item, today))
+      : [],
+    aviso,
   };
 }
 
@@ -207,24 +396,29 @@ export async function classifyAndParseMessage(
   text: string,
   categories: string[],
   today: string,
+  subjects: string[] = [],
 ): Promise<ClassifiedMessage> {
   const system = [
-    'Você é um assistente financeiro pessoal. Analise a mensagem e classifique a intenção.',
-    `A data de hoje é ${today}.`,
+    'Você é um assistente pessoal de finanças e agenda. Analise a mensagem e classifique a intenção.',
+    `A data de hoje é ${todayWithWeekday(today)}.`,
     'Interprete valores em reais: "150", "150 reais", "R$ 150,00", "cento e cinquenta" = 150.0.',
     'CALCULE multiplicações: "3 monsters a R$ 11" = 33.0, "2 cafés de 5 reais" = 10.0.',
     'Categorias disponíveis (use APENAS estas para despesas):',
     categoryContext(categories),
     'Responda SOMENTE com JSON:',
-    '{"intent": "despesa"|"receita"|"pergunta"|"desconhecido", "valor": number|null, "descricao": string, "categoria": string|null, "data": "AAAA-MM-DD", "aviso": string|null}',
-    'intent: despesa=gastou; receita=recebeu/ganhou; pergunta=quer saber algo sobre finanças; desconhecido=outro.',
-    'valor: null para perguntas e desconhecido. categoria: apenas para despesas.',
+    '{"intent": "despesa"|"receita"|"evento"|"pergunta"|"desconhecido", "valor": number|null, "descricao": string, "categoria": string|null, "data": "AAAA-MM-DD", "aviso": string|null, "evento": {"titulo": string, "data": "AAAA-MM-DD"|null, "hora": "HH:MM"|null, "categoria": "CONSULTA"|"EVENTO"|"COMPROMISSO"|"LEMBRETE"|"OUTRO", "notas": string|null, "prova": boolean, "materia": string|null}|null}',
+    'intent: despesa=gastou; receita=recebeu/ganhou; evento=quer marcar algo na agenda OU colou uma mensagem que avisa de algo marcado para uma data (consulta, prova, reunião, festa, vencimento); pergunta=quer saber algo sobre finanças; desconhecido=outro.',
+    'Se a mensagem fala de dinheiro já gasto ("paguei 200 na consulta"), é despesa, não evento.',
+    'valor: null para evento, perguntas e desconhecido. categoria: apenas para despesas.',
+    'evento: preenchido só quando intent = "evento"; senão null. Regras do evento:',
+    ...eventRules(today, subjects).map((r) => `- ${r}`),
+    '- evento.data null se a mensagem não disser quando é.',
   ].join('\n');
 
   const raw = await ask(system, text);
   const p = parseJson(raw) as Record<string, unknown>;
 
-  const intent = ['despesa', 'receita', 'pergunta', 'desconhecido'].includes(p.intent as string)
+  const intent = ['despesa', 'receita', 'evento', 'pergunta', 'desconhecido'].includes(p.intent as string)
     ? (p.intent as ClassifiedMessage['intent'])
     : 'desconhecido';
 
@@ -235,6 +429,7 @@ export async function classifyAndParseMessage(
     categoria: typeof p.categoria === 'string' ? p.categoria : null,
     data: typeof p.data === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(p.data) ? p.data : today,
     aviso: typeof p.aviso === 'string' ? p.aviso : null,
+    evento: intent === 'evento' ? toParsedEvent(p.evento, subjects) : null,
   };
 }
 

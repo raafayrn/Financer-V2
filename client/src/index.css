@@ -1056,6 +1056,63 @@ select option {
   font-weight: 700;
 }
 
+/* Compromisso lido de mensagem ou print, a caminho da agenda */
+.chat-card-event { min-width: 240px; }
+.chat-card-event .chat-card-label {
+  color: var(--text-muted);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.chat-card-event .chat-card-label i {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex: none;
+}
+.chat-event-when {
+  font-size: 0.8rem;
+  font-variant-numeric: tabular-nums;
+}
+.chat-event-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 4px;
+}
+.chat-event-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+.chat-event-form label > span {
+  font-size: 0.7rem;
+  color: var(--text-muted);
+}
+.chat-event-form-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.chat-event-form input,
+.chat-event-form select {
+  width: 100%;
+  min-width: 0;
+  padding: 8px 10px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  color: var(--text);
+  font: inherit;
+  color-scheme: inherit;
+}
+.chat-event-form input:focus,
+.chat-event-form select:focus {
+  outline: 2px solid var(--primary);
+  outline-offset: -1px;
+}
+
 /* Escolha do CSV e conferência da fatura */
 .chat-card-actions {
   display: flex;

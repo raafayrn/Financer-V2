@@ -9,6 +9,7 @@ import type {
   StudyTask,
 } from '../../api/types';
 import { AgendaEventModal, ExamModal, StudyTaskModal } from '../../components/StudyModals';
+import { useDataChanged } from '../../lib/dataEvents';
 import type { EstudosCtx } from './context';
 
 type ExamModalState = { exam?: Exam } | null;
@@ -50,6 +51,9 @@ export function StudiesShell() {
   useEffect(() => {
     void load();
   }, [load]);
+
+  // O assistente (global, na casca) também cria eventos na agenda.
+  useDataChanged(() => void load());
 
   async function saveExam(d: {
     title: string;

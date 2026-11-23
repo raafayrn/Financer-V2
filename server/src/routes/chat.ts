@@ -21,7 +21,9 @@ import {
   parseExpensesFromCsvText,
   answerFinancialQuestion,
   classifyAndParseMessage,
+  parseImageForAssistant,
 } from '../services/claude';
+import type { ParsedEvent } from '../services/claude';
 import { PDFParse } from 'pdf-parse';
 import { decodeText, parseOfxExpenses } from '../lib/statementParsers';
 import { buildFinancialContext } from '../lib/financialContext';
@@ -70,6 +72,31 @@ function toPreview(parsed: ParsedExpense, categories: { id: string; name: string
     suggestedCategoryName: parsed.categoria ?? null,
     recurring: false,
   };
+}
+
+/**
+ * Preview de evento de agenda para o usuário conferir no chat antes de salvar.
+ * Só entra quem tem data: sem ela não dá para pôr na agenda.
+ */
+function toEventPreview(e: ParsedEvent, fallbackTitle: string, subjects: { id: string; name: string }[]) {
+  return {
+    // Prova vai para Estudos (aparece em "Próximas provas"); o resto, para a agenda.
+    kind: e.prova ? ('exam' as const) : ('event' as const),
+    title: e.titulo || fallbackTitle,
+    date: e.data as string,
+    time: e.hora,
+    notes: e.notas,
+    category: e.categoria,
+    subjectId: e.prova ? matchCategory(e.materia, subjects) : null,
+  };
+}
+
+async function fetchSubjects(userId: string) {
+  return prisma.subject.findMany({
+    where: { userId },
+    select: { id: true, name: true },
+    orderBy: [{ order: 'asc' }, { createdAt: 'asc' }],
+  });
 }
 
 /** Lança 503 se a chave da Anthropic não estiver configurada. */
@@ -264,16 +291,45 @@ chatRouter.post(
     const isCsv = ext === 'csv' || mimeType.includes('csv');
     const isOfx = ext === 'ofx' || mimeType.includes('ofx');
 
-    // --- Foto de comprovante/nota ---
+    // --- Foto: comprovante (despesas) ou print com data marcada (eventos) ---
     if (isImage) {
+      const subjects = await fetchSubjects(userId);
       let result;
       try {
-        result = await parseExpensesFromImage(fileBase64, mimeType, categories.map((c) => c.name), today);
+        result = await parseImageForAssistant(
+          fileBase64,
+          mimeType,
+          categories.map((c) => c.name),
+          today,
+          subjects.map((s) => s.name),
+        );
       } catch (err) {
         console.error('Falha ao chamar a API do Claude (imagem):', err);
         throw new HttpError(502, 'Não foi possível interpretar a imagem agora. Tente novamente ou lance manualmente.');
       }
-      respondWithExpenses(res, result, categories, 'Compra', 'Não consegui identificar nenhuma despesa nessa imagem.');
+      if (result.tipo === 'eventos') {
+        const dated = result.events.filter((e) => e.data !== null);
+        if (dated.length === 0) {
+          res.json({
+            ok: false,
+            message:
+              result.aviso ??
+              (result.events.length > 0
+                ? 'Achei um compromisso no print, mas não consegui ler a data. Me diga o dia (ex.: "consulta dia 30/11 às 14h").'
+                : 'Não encontrei nenhuma data marcada nessa imagem.'),
+          });
+          return;
+        }
+        res.json({ ok: true, eventPreviews: dated.map((e) => toEventPreview(e, 'Compromisso', subjects)) });
+        return;
+      }
+      respondWithExpenses(
+        res,
+        result,
+        categories,
+        'Compra',
+        'Não consegui identificar nenhuma despesa ou data marcada nessa imagem.',
+      );
       return;
     }
 
@@ -477,11 +533,16 @@ chatRouter.post(
     const userId = req.userId!;
     const today = todayIso();
 
-    const categories = await fetchCategories(userId);
+    const [categories, subjects] = await Promise.all([fetchCategories(userId), fetchSubjects(userId)]);
 
     let classified;
     try {
-      classified = await classifyAndParseMessage(text, categories.map((c) => c.name), today);
+      classified = await classifyAndParseMessage(
+        text,
+        categories.map((c) => c.name),
+        today,
+        subjects.map((s) => s.name),
+      );
     } catch (err) {
       console.error('Falha ao classificar mensagem:', err);
       throw new HttpError(502, 'Não foi possível processar a mensagem agora. Tente novamente.');
@@ -527,6 +588,24 @@ chatRouter.post(
       return;
     }
 
+    if (classified.intent === 'evento' && classified.evento) {
+      if (!classified.evento.data) {
+        res.json({
+          ok: false,
+          message:
+            classified.aviso ??
+            'Entendi que é um compromisso, mas não achei a data. Diga o dia (ex.: "consulta dia 30/11 às 14h").',
+        });
+        return;
+      }
+      res.json({
+        ok: true,
+        intent: 'evento',
+        eventPreview: toEventPreview(classified.evento, text.slice(0, 160), subjects),
+      });
+      return;
+    }
+
     if (classified.intent === 'pergunta') {
       const { year, month } = currentYearMonth();
       const context = await buildFinancialContext(userId, year, month);
@@ -544,7 +623,9 @@ chatRouter.post(
     // desconhecido
     res.json({
       ok: false,
-      message: classified.aviso ?? 'Não entendi. Tente descrever um gasto, uma receita ou faça uma pergunta sobre suas finanças.',
+      message:
+        classified.aviso ??
+        'Não entendi. Descreva um gasto, uma receita, um compromisso com data ou faça uma pergunta sobre suas finanças.',
     });
   }),
 );

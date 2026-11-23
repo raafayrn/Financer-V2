@@ -2,6 +2,7 @@ import { AnimatePresence, motion } from 'framer-motion';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { api, ApiError } from '../api/client';
 import type {
+  ChatEventPreview,
   ChatIncomePreview,
   ChatPreview,
   InvoiceCompareLine,
@@ -10,6 +11,7 @@ import type {
 import { formatCurrency } from '../utils/format';
 import { springBouncy, springSheet, springTap } from '../lib/motion';
 import { InvoiceComparisonCard } from './InvoiceComparisonCard';
+import { ChatEventCard } from './ChatEventCard';
 
 interface Props {
   /** Fechar o painel (botão ×, Esc). */
@@ -59,7 +61,14 @@ interface ComparisonCard {
   result: InvoiceComparison;
 }
 
-type ChatMessage = TextMessage | ExpenseCard | IncomeCard | CsvChoice | ComparisonCard;
+interface EventCard {
+  kind: 'event-card';
+  role: 'assistant';
+  preview: ChatEventPreview;
+  saved?: boolean;
+}
+
+type ChatMessage = TextMessage | ExpenseCard | IncomeCard | EventCard | CsvChoice | ComparisonCard;
 
 function CloseIcon() {
   return (
@@ -135,11 +144,45 @@ export function ChatPanel({ onClose, onSaved, onPreviews, pending }: Props) {
   function markSaved(index: number) {
     setMessages((prev) =>
       prev.map((m, i) =>
-        i === index && (m.kind === 'expense-card' || m.kind === 'income-card')
+        i === index && (m.kind === 'expense-card' || m.kind === 'income-card' || m.kind === 'event-card')
           ? { ...m, saved: true }
           : m,
       ),
     );
+  }
+
+  async function handleConfirmEvent(event: ChatEventPreview, index: number) {
+    try {
+      if (event.kind === 'exam') {
+        // Prova não tem campo de hora: o horário, se houver, vai nas observações.
+        const notes = [event.time ? `Horário: ${event.time}` : null, event.notes]
+          .filter(Boolean)
+          .join(' · ');
+        await api.createExam({
+          title: event.title.slice(0, 120),
+          date: event.date,
+          subjectId: event.subjectId,
+          term: null,
+          notes: notes ? notes.slice(0, 500) : null,
+        });
+      } else {
+        await api.createAgendaEvent({
+          title: event.title,
+          date: event.date,
+          time: event.time,
+          notes: event.notes,
+          category: event.category,
+        });
+      }
+      markSaved(index);
+      onSaved();
+    } catch (err) {
+      addMessage({
+        kind: 'text',
+        role: 'assistant',
+        text: err instanceof ApiError ? err.message : 'Erro ao salvar na agenda.',
+      });
+    }
   }
 
   async function handleConfirmExpense(preview: ChatPreview, index: number) {
@@ -218,6 +261,11 @@ export function ChatPanel({ onClose, onSaved, onPreviews, pending }: Props) {
         addMessage({ kind: 'income-card', role: 'assistant', preview: result.incomePreview });
         return;
       }
+
+      if (result.intent === 'evento') {
+        addMessage({ kind: 'event-card', role: 'assistant', preview: result.eventPreview });
+        return;
+      }
     } catch (err) {
       addMessage({
         kind: 'text',
@@ -232,8 +280,21 @@ export function ChatPanel({ onClose, onSaved, onPreviews, pending }: Props) {
   async function handleFileSelected(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
     e.target.value = '';
-    if (!file) return;
+    if (file) await handleFile(file);
+  }
 
+  /** Print colado com Ctrl+V no campo: vai pelo mesmo caminho do anexo. */
+  function handlePaste(e: React.ClipboardEvent<HTMLInputElement>) {
+    if (loading || enabled !== true) return;
+    const image = Array.from(e.clipboardData.files).find((f) => f.type.startsWith('image/'));
+    if (!image) return;
+    e.preventDefault();
+    const ext = image.type.split('/')[1] || 'png';
+    const named = image.name && image.name !== 'image.png' ? image : new File([image], `print.${ext}`, { type: image.type });
+    void handleFile(named);
+  }
+
+  async function handleFile(file: File) {
     const icon = file.type.startsWith('image/') ? '📷' : '📎';
     addMessage({ kind: 'text', role: 'user', text: `${icon} ${file.name}` });
 
@@ -265,7 +326,17 @@ export function ChatPanel({ onClose, onSaved, onPreviews, pending }: Props) {
   async function importFile(base64: string, mimeType: string, name: string) {
     try {
       const result = await api.chatParseFile(base64, mimeType, name);
-      if (result.ok) {
+      if (result.ok && 'eventPreviews' in result) {
+        const n = result.eventPreviews.length;
+        addMessage({
+          kind: 'text',
+          role: 'assistant',
+          text: n === 1 ? 'Achei um compromisso nesse print:' : `Achei ${n} compromissos nesse print:`,
+        });
+        for (const preview of result.eventPreviews) {
+          addMessage({ kind: 'event-card', role: 'assistant', preview });
+        }
+      } else if (result.ok) {
         addMessage({
           kind: 'text',
           role: 'assistant',
@@ -345,7 +416,7 @@ export function ChatPanel({ onClose, onSaved, onPreviews, pending }: Props) {
     >
           <div className="chat-panel-header">
             <span className="chat-panel-title">Assistente</span>
-            <span className="chat-panel-hint">Gasto, receita ou pergunta</span>
+            <span className="chat-panel-hint">Gasto, receita, agenda ou pergunta</span>
             <button
               type="button"
               className="ms-icon-btn chat-panel-close"
@@ -368,7 +439,9 @@ export function ChatPanel({ onClose, onSaved, onPreviews, pending }: Props) {
                 <em>"gastei 50 no mercado"</em><br />
                 <em>"vendi 3 monsters a 11 reais"</em><br />
                 <em>"quanto gastei esse mês?"</em><br />
-                Anexe o CSV da fatura do Nubank para conferir com o app.
+                <em>"prova de matemática dia 25/11"</em><br />
+                Cole (Ctrl+V) ou anexe o print de uma mensagem com data para pôr na agenda,
+                ou o CSV da fatura do Nubank para conferir com o app.
               </div>
             )}
             <AnimatePresence initial={false}>
@@ -434,6 +507,13 @@ export function ChatPanel({ onClose, onSaved, onPreviews, pending }: Props) {
                     )}
                   </div>
                 )}
+                {msg.kind === 'event-card' && (
+                  <ChatEventCard
+                    preview={msg.preview}
+                    saved={msg.saved}
+                    onConfirm={(event) => handleConfirmEvent(event, i)}
+                  />
+                )}
                 {msg.kind === 'comparison' && (
                   <InvoiceComparisonCard result={msg.result} onLaunch={launchFromInvoice} />
                 )}
@@ -481,7 +561,8 @@ export function ChatPanel({ onClose, onSaved, onPreviews, pending }: Props) {
               type="text"
               value={text}
               onChange={(e) => setText(e.target.value)}
-              placeholder="Digite aqui..."
+              onPaste={handlePaste}
+              placeholder="Digite ou cole um print..."
               disabled={loading || enabled !== true}
               maxLength={1000}
               className="chat-input"
@@ -496,7 +577,7 @@ export function ChatPanel({ onClose, onSaved, onPreviews, pending }: Props) {
             <button
               type="button"
               className="icon-btn-outline"
-              title="Anexar foto, PDF, CSV ou OFX"
+              title="Anexar foto, print, PDF, CSV ou OFX"
               onClick={() => fileInputRef.current?.click()}
               disabled={loading || enabled !== true}
             >
