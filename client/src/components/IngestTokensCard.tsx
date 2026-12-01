@@ -107,6 +107,76 @@ function ShortcutGuide({ token }: { token: string | null }) {
   );
 }
 
+/**
+ * Passo a passo do atalho "Lançar print": compartilhar o print da notificação
+ * de compra ou da fatura, conferir a lista no iPhone e lançar direto.
+ */
+function PrintShortcutGuide({ token }: { token: string | null }) {
+  const origin = window.location.origin;
+  const auth = `Bearer ${token ?? '<seu token>'}`;
+
+  return (
+    <details
+      className="ms-shortcut-guide"
+      style={{ margin: '12px 0', minWidth: 0, overflowWrap: 'anywhere' }}
+    >
+      <summary style={{ cursor: 'pointer', fontWeight: 600 }}>
+        Como montar o atalho “Lançar print” (compras online e fatura)
+      </summary>
+      <div className="hint" style={{ marginTop: 8 }}>
+        <p>
+          Tire print da notificação de compra ou da tela da fatura, toque em Compartilhar e escolha
+          “Lançar print”. O iPhone mostra o que foi lido, você desmarca o que não quiser, e o resto
+          entra direto no mês, no cartão. Os nomes abaixo são do iPhone em inglês.
+        </p>
+        <ol style={{ paddingLeft: 18, display: 'grid', gap: 6 }}>
+          <li>
+            Atalhos → aba <b>Shortcuts</b> → <b>+</b>. Renomeie para <b>Lançar print</b>. Toque no{' '}
+            <b>ⓘ</b> e ligue <b>Show in Share Sheet</b>; em “Receive”, deixe só <b>Images</b>. Em “If
+            there’s no input”, escolha <b>Ask For → Photos</b>.
+          </li>
+          <li>
+            <b>Resize Image</b>: Shortcut Input, largura <code>1200</code>.
+          </li>
+          <li>
+            <b>Convert Image</b>: Resized Image para <b>JPEG</b>.
+          </li>
+          <li>
+            <b>Base64 Encode</b>: Converted Image.
+          </li>
+          <li>
+            <b>Get Contents of URL</b>: <code>{origin}/api/expenses/ingest/print</code>, Method{' '}
+            <b>POST</b>, header <code>Authorization</code> = <code>{auth}</code>, Request Body{' '}
+            <b>JSON</b> com o campo <code>image_base64</code> = Base64 Encoded.
+          </li>
+          <li>
+            <b>Get Dictionary Value</b>: Key <code>labels</code> em Contents of URL.
+          </li>
+          <li>
+            <b>Choose from List</b>: Dictionary Value, Prompt “Confirme os gastos”, ligue{' '}
+            <b>Select Multiple</b> e <b>Select All Initially</b>.
+          </li>
+          <li>
+            <b>Get Dictionary Value</b>: Key <code>batch_id</code> em Contents of URL (o do passo 5).
+          </li>
+          <li>
+            <b>Get Contents of URL</b>: <code>{origin}/api/expenses/ingest/print/confirm</code>,
+            POST, o mesmo header, JSON com <code>batch_id</code> = Dictionary Value (do passo 8) e{' '}
+            <code>selected</code> = Chosen Items.
+          </li>
+          <li>
+            <b>Get Dictionary Value</b> “message” e <b>Show Notification</b> com ele.
+          </li>
+        </ol>
+        <p>
+          Se o print não tiver compra nenhuma, o atalho para na lista vazia — nada é lançado. Ler o
+          print usa a IA do servidor, então leva alguns segundos.
+        </p>
+      </div>
+    </details>
+  );
+}
+
 export function IngestTokensCard() {
   const [tokens, setTokens] = useState<IngestTokenRow[]>([]);
   const [loading, setLoading] = useState(true);
@@ -231,6 +301,7 @@ export function IngestTokensCard() {
         </div>
 
         <ShortcutGuide token={justCreated?.token ?? null} />
+        <PrintShortcutGuide token={justCreated?.token ?? null} />
 
         {tokens.length > 0 && (
           <div className="ms-token-list">

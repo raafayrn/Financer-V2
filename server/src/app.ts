@@ -35,6 +35,8 @@ export function createApp() {
   // chat. As demais rotas recebem JSON pequeno; aceitar 12mb nelas seria só
   // superfície de DoS de graça.
   app.use('/api/chat', express.json({ limit: '12mb' }));
+  // O print do atalho "Lançar print" (até ~5 MB de imagem em base64).
+  app.use('/api/expenses/ingest/print', express.json({ limit: '8mb' }));
   app.use(express.json({ limit: '200kb' }));
 
   app.get('/api/health', (_req, res) => {

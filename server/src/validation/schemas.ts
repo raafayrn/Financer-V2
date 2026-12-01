@@ -506,6 +506,23 @@ export const ingestSchema = z
     }
   });
 
+/**
+ * Atalho "Lançar print". ~7 milhões de caracteres em base64 ≈ 5 MB de
+ * imagem, o teto da API de visão; o atalho reduz o print antes de mandar.
+ */
+export const printIngestSchema = z.object({
+  image_base64: z
+    .string()
+    .trim()
+    .min(1, 'Mande a imagem do print.')
+    .max(7_000_000, 'Print grande demais — reduza a imagem no atalho antes de enviar.'),
+});
+
+export const printConfirmSchema = z.object({
+  batch_id: z.string().trim().min(1, 'Informe o batch_id que veio da leitura do print.').max(100),
+  selected: z.union([z.string().max(20_000), z.array(z.string().max(500)).max(200)]),
+});
+
 export const ingestTokenCreateSchema = z.object({
   label: z.string().trim().min(1, 'Dê um nome para reconhecer este token.').max(60),
 });

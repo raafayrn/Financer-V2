@@ -310,6 +310,61 @@ export async function parseExpensesFromImage(
 }
 
 /**
+ * Print do celular mandado pelo atalho "Lançar print": a notificação de
+ * compra do banco ou a tela da fatura com uma ou várias compras. Diferente
+ * da foto de nota fiscal, aqui a tela mistura compras com coisas que NÃO são
+ * gasto (pagamento da fatura, estorno, saldo, limite, total) — o prompt
+ * existe para separar uma coisa da outra.
+ */
+export async function parseExpensesFromScreenshot(
+  imageBase64: string,
+  mimeType: 'image/jpeg' | 'image/png',
+  categories: string[],
+  today: string,
+): Promise<{ expenses: ParsedExpense[]; aviso: string | null }> {
+  const system = [
+    'Você lê um print de tela de celular e extrai as COMPRAS que aparecem nele, para lançar como despesas.',
+    'O print costuma ser: (a) uma notificação de compra do banco, ex.: "Compra aprovada no crédito: R$ 23,40 em PADARIA X";',
+    '(b) a tela da fatura ou do extrato do cartão, com uma ou várias compras listadas; ou (c) a confirmação de um pedido online.',
+    '',
+    'Regras:',
+    '- Um lançamento por compra visível. Não invente compras que estão cortadas ou ilegíveis.',
+    '- IGNORE o que não é compra: pagamento de fatura, pagamento recebido, estorno, crédito, ajuste, saldo, limite disponível, total da fatura, juros e IOF listados à parte.',
+    '- Valor: o valor cobrado da compra, em reais, como número (23.4). Em compra parcelada ("2/10", "Parcela 2 de 10"), use o valor DA PARCELA mostrado e acrescente "(2/10)" à descrição.',
+    '- Descrição: o nome do estabelecimento legível, sem códigos de terminal nem "*" (ex.: "IFD*RESTAURANTE BOM" → "iFood - Restaurante Bom", "PAG*PADARIAX" → "Padaria X"). Use maiúsculas só no início das palavras.',
+    `- Data: a data da compra no print. Hoje é ${today}. Se só houver dia e mês, use o ano mais recente que não seja futuro. Se não houver data (notificação recente), use hoje.`,
+    '- Categoria: escolha APENAS entre as listadas abaixo; se nenhuma se encaixar, use null.',
+    'Categorias:', categoryContext(categories),
+    '',
+    'Responda SOMENTE com JSON: {"lancamentos": [{"valor": number, "descricao": string, "categoria": string|null, "data": "AAAA-MM-DD"}], "aviso": string|null}',
+    'Se não houver nenhuma compra no print, devolva "lancamentos": [] e explique em "aviso".',
+  ].join('\n');
+
+  const msg = await getClient().messages.create({
+    model: 'claude-haiku-4-5-20251001',
+    max_tokens: 4096,
+    system,
+    messages: [{
+      role: 'user',
+      content: [
+        { type: 'image', source: { type: 'base64', media_type: mimeType, data: imageBase64 } },
+        { type: 'text', text: 'Extraia as compras deste print.' },
+      ],
+    }],
+  });
+
+  const block = msg.content[0];
+  if (block.type !== 'text') throw new Error('Claude não retornou texto.');
+  const parsed = parseJson(block.text) as { lancamentos?: unknown[]; aviso?: unknown };
+  return {
+    expenses: Array.isArray(parsed.lancamentos)
+      ? parsed.lancamentos.map((item) => toParsedExpense(item, today))
+      : [],
+    aviso: typeof parsed.aviso === 'string' ? parsed.aviso : null,
+  };
+}
+
+/**
  * Extrai lançamentos de despesa a partir do TEXTO de uma fatura de cartão em
  * PDF (já extraído pelo backend com pdf-parse). Cobre tanto compras quanto
  * financiamentos/parcelamentos que aparecem na fatura, e ignora pagamentos
