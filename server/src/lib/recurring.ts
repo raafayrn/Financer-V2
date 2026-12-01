@@ -99,6 +99,32 @@ export async function materializeRecurringExpenses(
   year: number,
   month: number,
 ): Promise<number> {
+  // "Ver o que falta e criar" não é atômico: o Início pede o resumo e a
+  // lista do mês AO MESMO TEMPO, e as duas leituras viam o mês vazio e criavam
+  // as fixas — em dez/2026 todas saíram em dobro. A fila por usuário e mês faz
+  // a segunda chamada esperar a primeira terminar; aí ela já encontra tudo
+  // criado. Basta em memória: o servidor é um processo só.
+  const key = `${userId}:${year}-${month}`;
+  const previous = materializeQueue.get(key) ?? Promise.resolve(0);
+  const run = previous
+    .catch(() => 0)
+    .then(() => materializeUnlocked(prisma, userId, year, month));
+  materializeQueue.set(key, run);
+  try {
+    return await run;
+  } finally {
+    if (materializeQueue.get(key) === run) materializeQueue.delete(key);
+  }
+}
+
+const materializeQueue = new Map<string, Promise<number>>();
+
+async function materializeUnlocked(
+  prisma: PrismaClient,
+  userId: string,
+  year: number,
+  month: number,
+): Promise<number> {
   const templates = await prisma.recurringExpense.findMany({ where: { userId, active: true } });
   let applicable = templates.filter((t) => appliesToMonth(t, year, month));
 

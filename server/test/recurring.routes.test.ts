@@ -2,6 +2,8 @@ import { describe, it, expect, beforeAll } from 'vitest';
 import request from 'supertest';
 import { createApp } from '../src/app';
 import { currentYearMonth } from '../src/lib/month';
+import { prisma } from '../src/prisma';
+import { materializeRecurringExpenses } from '../src/lib/recurring';
 
 const app = createApp();
 
@@ -192,5 +194,31 @@ describe('POST /api/recurring/import', () => {
     // Rodar de novo não cria template repetido.
     const again = await request(app).post(`/api/recurring/import?year=${year}&month=${month}`).set(importAuth);
     expect(again.body.importedCount).toBe(0);
+  });
+});
+
+describe('leituras simultâneas do mesmo mês', () => {
+  // Reproduz o Início: resumo e lista do mês pedidos AO MESMO TEMPO. Em
+  // dez/2026 as duas leituras criaram as fixas, e todas saíram em dobro.
+  it('não duplica as fixas quando o mês é aberto por várias chamadas juntas', async () => {
+    const created = await request(app)
+      .post('/api/recurring')
+      .set(auth)
+      .send({ description: 'Streaming simultâneo', amount: 39.9, dayOfMonth: 5 });
+    expect(created.status).toBe(201);
+
+    // A rota não gera meses futuros, então a função é chamada direto — num mês
+    // ainda vazio, como o Início faz ao abrir um mês novo.
+    const next = month === 12 ? { year: year + 1, month: 1 } : { year, month: month + 1 };
+    const userId = (await prisma.recurringExpense.findUniqueOrThrow({ where: { id: created.body.id } })).userId;
+    const counts = await Promise.all(
+      [1, 2, 3, 4].map(() => materializeRecurringExpenses(prisma, userId, next.year, next.month)),
+    );
+    // Só a primeira chamada cria; as outras esperam e encontram tudo pronto.
+    expect(counts.filter((c) => c > 0)).toHaveLength(1);
+
+    const geradas = await prisma.expense.findMany({ where: { recurringExpenseId: created.body.id } });
+    // Uma no mês corrente (criada junto com o template) e uma no seguinte.
+    expect(geradas.filter((e) => e.date.getUTCMonth() + 1 === next.month)).toHaveLength(1);
   });
 });
