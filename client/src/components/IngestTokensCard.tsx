@@ -20,6 +20,91 @@ function formatMoment(iso: string | null): string {
   return `${dia}/${mes} às ${hora}:${min}`;
 }
 
+/**
+ * Passo a passo da automação "Transação" do Atalhos. Fica no app, e não num
+ * README, porque é montado no iPhone olhando para esta tela — e os endereços
+ * já saem com o domínio por onde você está acessando.
+ */
+function ShortcutGuide({ token }: { token: string | null }) {
+  const origin = window.location.origin;
+  const auth = `Bearer ${token ?? '<seu token>'}`;
+  const field = (nome: string, valor: string) => (
+    <li>
+      <code>{nome}</code> → {valor}
+    </li>
+  );
+
+  return (
+    <details
+      className="ms-shortcut-guide"
+      // Os endereços são uma "palavra" só; sem isto empurram o card para fora.
+      style={{ margin: '12px 0', minWidth: 0, overflowWrap: 'anywhere' }}
+    >
+      <summary style={{ cursor: 'pointer', fontWeight: 600 }}>
+        Como montar o atalho do iPhone (lançar na hora da compra)
+      </summary>
+      <div className="hint" style={{ marginTop: 8 }}>
+        <p>
+          O iPhone não deixa nenhum app ler a notificação do Nubank. O que funciona é a automação
+          “Transação” do Atalhos: ela roda quando você paga com o cartão da Carteira (Apple Pay),
+          pergunta o que foi e lança aqui. Cartão físico e compra online não disparam.
+        </p>
+        <ol style={{ paddingLeft: 18, display: 'grid', gap: 6 }}>
+          <li>Crie um token acima (ex.: “iPhone”) e copie.</li>
+          <li>
+            No app Atalhos: <b>Automação → Nova automação → Transação</b>. Em Cartões, marque o
+            Nubank; deixe todas as categorias. Escolha <b>Executar Imediatamente</b> e{' '}
+            <b>Nova Automação em Branco</b>.
+          </li>
+          <li>
+            <b>Obter Conteúdo do URL</b>: <code>{origin}/api/expenses/ingest/categories</code>.
+            Em Cabeçalhos, adicione <code>Authorization</code> = <code>{auth}</code>.
+          </li>
+          <li>
+            <b>Escolher da Lista</b> com o resultado acima. Pergunta: “Categoria”.
+          </li>
+          <li>
+            <b>Pedir Entrada</b> (Texto), pergunta “O que foi?”. Em Padrão, ponha a variável{' '}
+            <i>Comerciante</i> da Entrada do Atalho — se só tocar OK, fica o nome da loja.
+          </li>
+          <li>
+            <b>Data Atual</b> e depois <b>Formatar Data</b>: Formato <i>ISO 8601</i>, com hora.
+          </li>
+          <li>
+            <b>Obter Conteúdo do URL</b>: <code>{origin}/api/expenses/ingest</code>, Método{' '}
+            <b>POST</b>, o mesmo cabeçalho <code>Authorization</code>, Corpo da Solicitação{' '}
+            <b>JSON</b> com:
+            <ul style={{ paddingLeft: 18, marginTop: 4 }}>
+              {field('source', 'texto “wallet_shortcut”')}
+              {field('amount', 'variável Valor (da Entrada do Atalho)')}
+              {field('merchant', 'variável Comerciante')}
+              {field('card', 'variável Cartão')}
+              {field('description', 'Entrada Fornecida')}
+              {field('category', 'Item Escolhido')}
+              {field('confirm', 'Booleano, ligado')}
+              {field('occurred_at', 'Data Formatada')}
+            </ul>
+          </li>
+          <li>
+            <b>Obter Valor do Dicionário</b> “message” e <b>Mostrar Notificação</b> com ele — é a
+            confirmação de que entrou.
+          </li>
+        </ol>
+        <p>
+          Com <code>confirm</code> ligado o gasto já entra no mês. Desligado, ele cai em
+          Pendentes para você revisar. O iPhone precisa alcançar <code>{origin}</code> na hora
+          (se o acesso é pelo Tailscale, ele tem que estar ligado).
+        </p>
+        <p>
+          <b>Dois toques atrás:</b> duplique o atalho como um atalho comum, troque o Valor por um{' '}
+          <b>Pedir Entrada</b> (Número) e apague <code>merchant</code> e <code>card</code>. Depois,
+          em Ajustes → Acessibilidade → Toque → Tocar Atrás → Toque Duplo, escolha esse atalho.
+        </p>
+      </div>
+    </details>
+  );
+}
+
 export function IngestTokensCard() {
   const [tokens, setTokens] = useState<IngestTokenRow[]>([]);
   const [loading, setLoading] = useState(true);
@@ -142,6 +227,8 @@ export function IngestTokensCard() {
             {creating ? 'Criando…' : 'Criar token'}
           </button>
         </div>
+
+        <ShortcutGuide token={justCreated?.token ?? null} />
 
         {tokens.length > 0 && (
           <div className="ms-token-list">

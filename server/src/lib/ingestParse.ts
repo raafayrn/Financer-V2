@@ -62,6 +62,79 @@ export function parseShortcutLocally(text: string): ParsedIngestion {
 }
 
 /**
+ * Valor do campo `amount` do atalho. A automação da Carteira entrega o valor
+ * formatado no idioma do iPhone: "R$ 20,00" em pt-BR, mas "R$20.00" ou
+ * "1,234.56" se o aparelho estiver em inglês.
+ */
+export function parseAmountField(amount: number | string | undefined): number | null {
+  if (amount === undefined) return null;
+  if (typeof amount === 'number') return Number.isFinite(amount) && amount > 0 ? amount : null;
+  let s = amount.replace(/[^\d.,]/g, '');
+  const lastComma = s.lastIndexOf(',');
+  const lastDot = s.lastIndexOf('.');
+  if (lastComma !== -1 && lastDot !== -1) {
+    // Os dois separadores: o que vem por último é o decimal.
+    s = lastDot > lastComma ? s.replace(/,/g, '') : s.replace(/\./g, '').replace(',', '.');
+  } else if (lastComma !== -1) {
+    s = /,\d{1,2}$/.test(s) ? s.replace(/,(?=\d{3}(\D|$))/g, '').replace(',', '.') : s.replace(/,/g, '');
+  } else if (lastDot !== -1 && !/\.\d{1,2}$/.test(s)) {
+    s = s.replace(/\./g, ''); // "1.500" é milhar
+  }
+  const valor = Math.round(Number(s) * 100) / 100;
+  return Number.isFinite(valor) && valor > 0 ? valor : null;
+}
+
+export interface ShortcutFields {
+  text?: string;
+  amount?: number | string;
+  merchant?: string;
+  description?: string;
+  category?: string;
+}
+
+/** O atalho mandou os campos separados (automação "Transação"), não uma frase. */
+export function hasShortcutFields(fields: ShortcutFields): boolean {
+  return fields.amount !== undefined;
+}
+
+/**
+ * Leitura dos campos separados. Não há o que adivinhar no valor nem no nome —
+ * o iPhone e você já disseram. A IA só entra para sugerir a categoria quando
+ * você pulou essa pergunta.
+ */
+export async function parseShortcutFields(
+  fields: ShortcutFields,
+  categories: string[],
+): Promise<ParsedIngestion> {
+  const valor = parseAmountField(fields.amount);
+  const descricao = fields.description ?? fields.text;
+  // "Café · Padaria Pão Quente": o que foi, e onde. Sem a sua resposta,
+  // fica o nome que a Carteira deu.
+  const estabelecimento =
+    descricao && fields.merchant && descricao.toLowerCase() !== fields.merchant.toLowerCase()
+      ? `${descricao} · ${fields.merchant}`
+      : (descricao ?? fields.merchant ?? 'Compra no cartão');
+
+  let categoria = fields.category ?? null;
+  if (!categoria && env.chatEnabled) {
+    try {
+      categoria = (await parseIngestedShortcut(`${valor ?? ''} ${estabelecimento}`, categories)).categoria;
+    } catch (err) {
+      console.error('Sugestão de categoria (atalho) falhou:', err);
+    }
+  }
+
+  return {
+    valor,
+    estabelecimento,
+    categoria,
+    occurredAt: null,
+    transactionType: 'credit_purchase',
+    confianca: valor === null ? 'low' : fields.category ? 'high' : 'medium',
+  };
+}
+
+/**
  * O e-mail fala de um Pix (ou transferência) que VOCÊ recebeu? O leitor IMAP
  * usa isto para não mandar à fila cada fatura, compra e propaganda do banco.
  */

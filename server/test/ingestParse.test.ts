@@ -4,7 +4,28 @@ import {
   parsePixInEmailLocally,
   parsePixOutEmailLocally,
   looksLikeBankTransfer,
+  parseAmountField,
 } from '../src/lib/ingestParse';
+
+describe('parseAmountField — valor que a Carteira entrega', () => {
+  it.each([
+    ['R$ 20,00', 20],
+    ['R$ 1.234,56', 1234.56],
+    ['R$20.00', 20],
+    ['$1,234.56', 1234.56],
+    ['1.500', 1500],
+    ['7,5', 7.5],
+    [42.9, 42.9],
+  ])('%s → %s', (entrada, esperado) => {
+    expect(parseAmountField(entrada)).toBe(esperado);
+  });
+
+  it('sem número não inventa valor', () => {
+    expect(parseAmountField('R$')).toBeNull();
+    expect(parseAmountField(undefined)).toBeNull();
+    expect(parseAmountField(0)).toBeNull();
+  });
+});
 
 /**
  * A leitura local é o que segura o canal do atalho quando não há chave da

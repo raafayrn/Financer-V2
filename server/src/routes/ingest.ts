@@ -34,6 +34,24 @@ const ingestLimiter = rateLimit({
   message: { error: 'Muitas ingestões seguidas. Tente de novo em um minuto.' },
 });
 
+/**
+ * Nomes das categorias, para o "Escolher da Lista" do Atalho. Vai como lista
+ * JSON pura porque é o que o Atalhos transforma em lista sem passo extra.
+ */
+ingestRouter.get(
+  '/ingest/categories',
+  ingestLimiter,
+  requireIngestToken,
+  asyncHandler(async (req, res) => {
+    const categories = await prisma.category.findMany({
+      where: { userId: req.userId as string },
+      select: { name: true },
+      orderBy: { name: 'asc' },
+    });
+    res.json(categories.map((c) => c.name));
+  }),
+);
+
 ingestRouter.post(
   '/ingest',
   ingestLimiter,

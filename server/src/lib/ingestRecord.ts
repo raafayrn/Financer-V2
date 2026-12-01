@@ -5,7 +5,7 @@ import { HttpError } from './http';
 import { reaisToCents } from './money';
 import { parseApiDate, todayIso } from './dates';
 import { matchCategoryByName } from './categoryMatch';
-import { parseIngestion } from './ingestParse';
+import { hasShortcutFields, parseIngestion, parseShortcutFields } from './ingestParse';
 import { findDuplicate, mergeIntoExisting } from './ingestDedupe';
 import type { ParsedIngestion } from '../services/claude';
 import type { ingestSchema, ingestionConfirmSchema } from '../validation/schemas';
@@ -179,13 +179,17 @@ export async function ingestRecord(
     orderBy: { name: 'asc' },
   });
 
-  const parsed = await parseIngestion({
-    source: payload.source,
-    text: payload.source === 'wallet_shortcut' ? payload.text : undefined,
-    subject: payload.source === 'email' ? payload.subject : undefined,
-    bodyText: payload.source === 'email' ? payload.body_text : undefined,
-    categories: categories.map((c) => c.name),
-  });
+  const categoryNames = categories.map((c) => c.name);
+  const parsed =
+    payload.source === 'wallet_shortcut' && hasShortcutFields(payload)
+      ? await parseShortcutFields(payload, categoryNames)
+      : await parseIngestion({
+          source: payload.source,
+          text: payload.source === 'wallet_shortcut' ? payload.text : undefined,
+          subject: payload.source === 'email' ? payload.subject : undefined,
+          bodyText: payload.source === 'email' ? payload.body_text : undefined,
+          categories: categoryNames,
+        });
 
   // A hora da compra: no atalho vem do payload do iPhone; no e-mail sai do
   // corpo lido pelo parser. É sobre ela que a deduplicação vai medir os 15
@@ -199,7 +203,7 @@ export async function ingestRecord(
 
   const merchant =
     parsed.estabelecimento ||
-    (payload.source === 'wallet_shortcut' ? payload.text : (payload.subject ?? ''));
+    (payload.source === 'wallet_shortcut' ? (payload.text ?? '') : (payload.subject ?? ''));
 
   // O payload original é guardado íntegro: se o parser errar, é daqui que
   // dá para reprocessar sem perda.
@@ -242,6 +246,16 @@ export async function ingestRecord(
     source: ingestion.source,
     excludeId: ingestion.id,
   });
+
+  // Você respondeu o atalho na hora da compra: isso já é a confirmação, e o
+  // gasto entra no mês. Só não entra se a mesma compra já está na fila —
+  // aí funde, como sempre, e você resolve lá (melhor que contar em dobro).
+  const userConfirmed =
+    payload.source === 'wallet_shortcut' && payload.confirm === true && ingestion.amount !== null;
+  if (!duplicate && userConfirmed) {
+    const confirmed = await confirmIngestion(db, userId, ingestion);
+    return { outcome: 'expense', ingestion: confirmed.ingestion, parsed, incomeId: null };
+  }
 
   if (!duplicate) return { outcome: 'created', ingestion, parsed, incomeId: null };
 

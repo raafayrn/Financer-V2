@@ -461,9 +461,30 @@ const isoDateTime = z
   .min(1, 'Informe a data/hora.')
   .refine((s) => !Number.isNaN(Date.parse(s)), 'Data/hora inválida (use ISO 8601).');
 
+// O Atalhos manda campo pulado como "" — vazio conta como ausente.
+const optionalText = (max: number) =>
+  z
+    .string()
+    .trim()
+    .max(max)
+    .optional()
+    .transform((s) => (s ? s : undefined));
+
 const walletShortcutIngestSchema = z.object({
   source: z.literal('wallet_shortcut'),
-  text: z.string().trim().min(1, 'Informe o que foi gasto.').max(500),
+  // Formato antigo: uma frase só ("150 padaria"), lida pelo parser.
+  text: optionalText(500),
+  // Formato da automação "Transação" da Carteira: os campos já separados.
+  // O valor chega como texto do iPhone ("R$ 20,00") ou como número.
+  amount: z.union([z.number().positive().max(1_000_000_000), z.string().trim().max(40)]).optional(),
+  merchant: optionalText(200),
+  card: optionalText(80),
+  // O que você respondeu na hora: "O que foi?" e a categoria escolhida.
+  description: optionalText(200),
+  category: optionalText(80),
+  // Você mesmo digitou e confirmou no iPhone — então já vira despesa, sem
+  // passar pela fila de Pendentes. Sem isto, continua tudo pendente.
+  confirm: z.boolean().optional(),
   // Vem do Atalho, que preenche com a hora do pagamento. Sem isso não há
   // como deduplicar contra o e-mail que chega horas depois.
   occurred_at: isoDateTime,
@@ -477,10 +498,13 @@ const emailIngestSchema = z.object({
   received_at: isoDateTime.optional(),
 });
 
-export const ingestSchema = z.discriminatedUnion('source', [
-  walletShortcutIngestSchema,
-  emailIngestSchema,
-]);
+export const ingestSchema = z
+  .discriminatedUnion('source', [walletShortcutIngestSchema, emailIngestSchema])
+  .superRefine((p, ctx) => {
+    if (p.source === 'wallet_shortcut' && !p.text && p.amount === undefined) {
+      ctx.addIssue({ code: 'custom', path: ['text'], message: 'Informe o que foi gasto.' });
+    }
+  });
 
 export const ingestTokenCreateSchema = z.object({
   label: z.string().trim().min(1, 'Dê um nome para reconhecer este token.').max(60),

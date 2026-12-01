@@ -198,6 +198,85 @@ describe('parser na ingestão', () => {
   });
 });
 
+describe('automação "Transação" da Carteira (campos separados)', () => {
+  it('lista as categorias como lista JSON pura, só com o token de ingestão', async () => {
+    await request(app)
+      .post('/api/categories')
+      .set('Authorization', `Bearer ${sessionToken}`)
+      .send({ name: 'Alimentação' });
+
+    const res = await request(app)
+      .get('/api/expenses/ingest/categories')
+      .set('Authorization', `Bearer ${ingestToken}`);
+    expect(res.status).toBe(200);
+    expect(Array.isArray(res.body)).toBe(true);
+    expect(res.body).toContain('Alimentação');
+
+    const semToken = await request(app).get('/api/expenses/ingest/categories');
+    expect(semToken.status).toBe(401);
+  });
+
+  it('com confirm, vira despesa na hora, com a categoria e a descrição que você deu', async () => {
+    const now = new Date();
+    const res = await request(app)
+      .post('/api/expenses/ingest')
+      .set('Authorization', `Bearer ${ingestToken}`)
+      .send({
+        source: 'wallet_shortcut',
+        amount: 'R$ 23,40',
+        merchant: 'PADARIA PAO QUENTE',
+        card: 'Nubank',
+        description: 'Café da tarde',
+        category: 'Alimentação',
+        confirm: true,
+        occurred_at: now.toISOString(),
+      });
+
+    expect(res.status).toBe(201);
+    expect(res.body.status).toBe('expense');
+    expect(res.body.expense.amount).toBe(23.4);
+    expect(res.body.message).toMatch(/23,40 registrado como despesa/);
+
+    const expenses = await request(app)
+      .get(`/api/expenses?year=${now.getFullYear()}&month=${now.getMonth() + 1}`)
+      .set('Authorization', `Bearer ${sessionToken}`);
+    const categories = await request(app)
+      .get('/api/categories')
+      .set('Authorization', `Bearer ${sessionToken}`);
+    const alimentacao = JSON.stringify(categories.body).match(/"id":"([^"]+)","name":"Alimentação"/)?.[1];
+    const expense = (expenses.body as { description: string; categoryId: string }[]).find(
+      (e) => e.description === 'Café da tarde · PADARIA PAO QUENTE',
+    );
+    expect(expense).toBeDefined();
+    expect(expense?.categoryId).toBe(alimentacao);
+  });
+
+  it('sem confirm, entra como pendente com o valor da Carteira', async () => {
+    const res = await request(app)
+      .post('/api/expenses/ingest')
+      .set('Authorization', `Bearer ${ingestToken}`)
+      .send({
+        source: 'wallet_shortcut',
+        amount: 'R$ 87,10',
+        merchant: 'POSTO SHELL',
+        description: '',
+        occurred_at: '2026-09-03T10:00:00-03:00',
+      });
+    expect(res.status).toBe(201);
+    expect(res.body.status).toBe('created');
+    expect(res.body.expense.amount).toBe(87.1);
+    expect(res.body.expense.merchant).toBe('POSTO SHELL');
+  });
+
+  it('recusa quando não vem nem frase nem valor', async () => {
+    const res = await request(app)
+      .post('/api/expenses/ingest')
+      .set('Authorization', `Bearer ${ingestToken}`)
+      .send({ source: 'wallet_shortcut', merchant: 'X', occurred_at: new Date().toISOString() });
+    expect(res.status).toBe(400);
+  });
+});
+
 describe('isolamento', () => {
   it('a ingestão não cria Expense — nada entra no mês sem confirmação', async () => {
     const now = new Date();
