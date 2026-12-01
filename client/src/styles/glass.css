@@ -710,38 +710,6 @@
   line-height: 1.05;
 }
 .ms-balance-limit { display: flex; flex-direction: column; gap: 8px; }
-.ms-balance-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-.ms-balance-actions .ms-btn { width: 100%; }
-.ms-wallets {
-  border-radius: 16px;
-  background: var(--surface-3);
-  border: 1px solid var(--glass-edge);
-  padding: 12px;
-}
-.ms-wallets-head { font-size: 12px; color: var(--text-muted); margin-bottom: 10px; }
-.ms-wallets-head b { color: var(--text); font-weight: 600; }
-.ms-wallet-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
-.ms-wallet {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  padding: 10px;
-  border-radius: 12px;
-  background: var(--surface-solid);
-  box-shadow: var(--shadow);
-  min-width: 0;
-}
-.ms-wallet-name { font-size: 11px; font-weight: 600; color: var(--text-muted); }
-.ms-wallet-value {
-  font-size: 15px;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.ms-wallet-hint { font-size: 11px; color: var(--ok); }
-.ms-wallet-hint.neg { color: var(--over); }
 
 .ms-quad {
   padding: 10px;
@@ -812,7 +780,6 @@
 }
 
 
-.ms-day-cards .ms-row { padding-left: 18px; padding-right: 18px; }
 
 /* =========================================================================
    Resumo (print "Reports")
@@ -954,7 +921,6 @@
 }
 @media (max-width: 380px) {
   .ms-dock-section { width: 52px; }
-  .ms-wallet-value { font-size: 13px; }
 }
 
 /* Aneis de progresso por materia (cards de meta do print 3). */
@@ -1049,15 +1015,13 @@ a.ms-row:focus-visible {
   }
 }
 
-/* Cards do dia no celular: só têm um botão no cabeçalho e um chip curto na
-   linha, então cabem numa linha só — as regras gerais de mobile (feitas para
-   a lista de lançamentos) quebravam tudo em duas. */
+/* Listas do Início no celular: um chip curto ou um valor por linha, então
+   cabem numa linha só — as regras gerais de mobile (feitas para a lista de
+   lançamentos de Finanças) quebravam tudo em duas. */
 @media (max-width: 879px) {
-  .ms-day-cards .ms-card-head { flex-wrap: nowrap; }
-  .ms-day-cards .ms-card-actions { margin-left: auto; flex-basis: auto; }
-  .ms-day-cards .ms-row { flex-wrap: nowrap; }
-  .ms-day-cards .ms-row .ms-chip { order: 0; flex-basis: auto; margin-left: 0; flex-shrink: 0; }
-  .ms-day-cards .ms-row-name { order: 0; }
+  .ms-home-list .ms-row { flex-wrap: nowrap; }
+  .ms-home-list .ms-row .ms-chip { order: 0; flex-basis: auto; margin-left: 0; flex-shrink: 0; }
+  .ms-home-list .ms-row-name { order: 0; }
 }
 
 /* =========================================================================
@@ -1084,8 +1048,6 @@ a.ms-row:focus-visible {
 }
 .ms-home .ms-card-body:has(> .empty) > .empty { padding: 0; }
 .ms-home .ms-card > .ms-card-body { flex: 1; }
-/* No saldo, os botões descem até o pé do card, alinhados com o fim da linha. */
-.ms-home .ms-balance-actions { margin-top: auto; }
 /* Gráfico de meses ocupa a altura que sobrar em vez de deixar vão. */
 .ms-home .ms-mbars { height: 100%; min-height: 150px; }
 .ms-home .ms-card-body:has(> .ms-mbars) { display: flex; flex-direction: column; }
@@ -1095,13 +1057,94 @@ a.ms-row:focus-visible {
    pendências, em vez de deixar meia linha vazia. */
 @media (min-width: 880px) and (max-width: 1199px) {
   .ms-home { grid-auto-flow: row dense; }
-  .ms-home > .ms-stack.span-4:last-of-type { grid-column: span 6; }
 }
 /* Celular: uma coluna, cada card com a altura do próprio conteúdo. */
 @media (max-width: 879px) {
   .ms-home > .ms-stack > .ms-card { flex: none; }
 }
 .ms-empty-cta { display: flex; flex-direction: column; align-items: center; gap: 12px; }
+
+/* ---------- Início (dez/2026): saldo com a fatura na barra ---------- */
+.ms-balance-value.neg { color: var(--over); }
+.ms-invoice-split { display: flex; flex-direction: column; gap: 8px; }
+.ms-invoice-split-track {
+  height: 10px;
+  border-radius: var(--radius-pill);
+  background: var(--bar-idle);
+  overflow: hidden;
+}
+.ms-invoice-split-fill {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--invoice-fixed);
+  transition: width 0.4s ease-out;
+}
+.ms-invoice-split-fill.over { background: var(--over); }
+.ms-invoice-split-legend { display: flex; justify-content: space-between; gap: 12px; }
+.ms-invoice-split-legend span { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.ms-invoice-split-legend .ms-right { align-items: flex-end; text-align: right; }
+.ms-invoice-split-legend small { font-size: 12px; color: var(--text-muted); }
+.ms-invoice-split-legend b {
+  font-size: 15px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* Contas em linhas: o valor inteiro à direita, nunca cortado. */
+.ms-accounts { border-top: 1px solid var(--border); }
+.ms-account-row { display: flex; align-items: baseline; gap: 8px; padding: 10px 0; font-size: 14px; }
+.ms-account-row + .ms-account-row { border-top: 1px solid var(--border); }
+.ms-account-row:last-child { padding-bottom: 0; }
+.ms-account-name { font-weight: 500; }
+.ms-account-hint { font-size: 12px; color: var(--ok); }
+.ms-account-value {
+  margin-left: auto;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.ms-account-hint.neg,
+.ms-account-value.neg { color: var(--over); }
+
+/* Listas da página inicial (lançamentos e próximos dias). */
+.ms-home-list .ms-row { padding: 10px 16px; }
+.ms-home-list .ms-row-time { min-width: 44px; }
+.ms-day-label {
+  padding: 12px 16px 4px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+.ms-day-label + .ms-row { border-top: none; }
+.ms-home .ms-chip-ok { background: var(--ok-bg); color: var(--ok); }
+.ms-home .ms-chip-warn { background: var(--warning-bg); color: var(--warning); }
+.ms-home .ms-chip-danger { background: var(--over-bg); color: var(--over); }
+
+@media (max-width: 879px) {
+  .ms-only-desktop,
+  .ms-hide-mobile { display: none !important; }
+
+  /* Cabeçalho do Início numa linha: saudação à esquerda, mês à direita. */
+  .ms-page-head-home { flex-wrap: nowrap; align-items: center; gap: 10px; margin-bottom: 12px; }
+  .ms-page-head-home .ms-page-titles { flex: 1; min-width: 0; }
+  .ms-page-head-home .ms-page-title {
+    font-size: 20px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .ms-page-head-home .ms-page-subtitle { display: none; }
+  /* Só o nome do mês, sem as setas: tocar nele abre a escolha do mês. */
+  .ms-page-head-home .month-nav { height: 34px; padding: 0 4px; }
+  .ms-page-head-home .month-arrow { display: none; }
+  .ms-page-head-home .month-label { font-size: 13px; }
+
+  /* Título e "Ver todos"/"Agenda" na mesma linha. */
+  .ms-home .ms-card-head { flex-wrap: nowrap; }
+  .ms-home .ms-card-actions { flex-basis: auto; margin-left: auto; }
+}
 
 /* =========================================================================
    Lançamento rápido (QuickEntry)
@@ -1414,4 +1457,157 @@ a.ms-row:focus-visible {
 
 @media (prefers-reduced-motion: reduce) {
   .qe-orb, .qe-orb-glow, .qe-amount, .qe-sheet, .qe-check, .qe-success { animation: none !important; }
+}
+
+/* =========================================================================
+   Lançamentos (dez/2026): uma linha só de ferramentas, resumo do mês e
+   linhas com o valor sempre na mesma coluna.
+   ========================================================================= */
+.ms-tx { overflow: hidden; }
+.ms-tx-toolbar { display: flex; align-items: center; gap: 8px; padding: 12px 14px; }
+.ms-tx-search {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 40px;
+  padding: 0 14px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  color: var(--text-muted);
+}
+.ms-tx-search svg { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; }
+.ms-tx-search input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  outline: none;
+  background: none;
+  color: var(--text);
+  font-size: 16px; /* 16px: o iPhone não dá zoom ao focar */
+}
+.ms-tx-search:focus-within { border-color: var(--primary); }
+.ms-tx-tool {
+  position: relative;
+  width: 40px;
+  height: 40px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  color: var(--text-muted);
+  cursor: pointer;
+}
+.ms-tx-tool svg { width: 17px; height: 17px; fill: none; stroke: currentColor; }
+.ms-tx-tool.on { color: var(--text); border-color: var(--text-muted); }
+.ms-tx-tool-dot {
+  position: absolute;
+  top: 7px;
+  right: 7px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--primary);
+}
+.ms-tx-toolbar .row-menu { margin-left: 0; }
+.ms-tx-toolbar .row-menu .ms-icon-btn {
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+}
+
+.ms-tx-summary { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; padding: 0 14px 12px; }
+.ms-tx-summary > div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 9px 12px;
+  border-radius: 14px;
+  background: var(--surface-3);
+}
+.ms-tx-summary span { font-size: 12px; color: var(--text-muted); }
+.ms-tx-summary b { font-size: 16px; font-weight: 600; font-variant-numeric: tabular-nums; }
+
+.ms-tx-group-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 16px;
+  border-top: 1px solid var(--border);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+.ms-tx-row {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 16px;
+  border: none;
+  border-top: 1px solid var(--border);
+  background: none;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.ms-tx-group-head + .ms-tx-row { border-top: none; }
+.ms-tx-row:active,
+.ms-tx-row:hover { background: var(--surface-3); }
+.ms-tx-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.ms-tx-name {
+  font-size: 15px;
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ms-tx-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 12.5px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ms-tx-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+.ms-tx-amount {
+  flex: none;
+  font-size: 15px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.ms-tx-later .ms-tx-name,
+.ms-tx-later .ms-tx-amount { opacity: 0.6; }
+.ms-tx .ms-filters { border-top: 1px solid var(--border); }
+
+/* "Excluir" na edição: texto vermelho, sem fundo — não compete com Salvar. */
+.modal-actions .btn-danger-text { color: var(--over); }
+
+/* Faixa atrás do relógio do iPhone: o conteúdo rolava visível por cima da
+   barra de status (o mês "Dezembro 2026" aparecia em cima da hora). */
+@supports (padding-top: env(safe-area-inset-top)) {
+  .ms-app::before {
+    content: '';
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: 0;
+    height: env(safe-area-inset-top);
+    z-index: 39;
+    background: var(--bg);
+    pointer-events: none;
+  }
 }

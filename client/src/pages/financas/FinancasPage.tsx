@@ -117,7 +117,7 @@ export function FinancasPage() {
     setModal({ kind: 'closed' });
     await load();
   }
-  async function deleteExpense(id: string) {
+  async function deleteExpense(id: string): Promise<boolean> {
     const expense = expenses.find((e) => e.id === id);
 
     // Numa compra parcelada, apagar só a parcela do mês deixaria as outras
@@ -128,15 +128,16 @@ export function FinancasPage() {
           'OK = apaga TODAS as parcelas (inclusive as dos próximos meses).\n' +
           'Cancelar = apaga só esta parcela.',
       );
-      if (!apagarGrupo && !confirm('Excluir apenas esta parcela?')) return;
+      if (!apagarGrupo && !confirm('Excluir apenas esta parcela?')) return false;
       await api.deleteExpense(id, apagarGrupo);
       await load();
-      return;
+      return true;
     }
 
-    if (!confirm('Excluir este lançamento?')) return;
+    if (!confirm('Excluir este lançamento?')) return false;
     await api.deleteExpense(id);
     await load();
+    return true;
   }
 
   async function handleClearMonth(expenseIds: string[], incomeIds: string[]) {
@@ -154,10 +155,11 @@ export function FinancasPage() {
     setModal({ kind: 'closed' });
     await load();
   }
-  async function deleteIncome(id: string) {
-    if (!confirm('Excluir esta receita?')) return;
+  async function deleteIncome(id: string): Promise<boolean> {
+    if (!confirm('Excluir esta receita?')) return false;
     await api.deleteIncome(id);
     await load();
+    return true;
   }
   async function handleSaveIncomeSources(
     salaryValue: number | null,
@@ -192,6 +194,9 @@ export function FinancasPage() {
           initial={modal.expense}
           onCancel={() => setModal({ kind: 'closed' })}
           onSubmit={(data) => handleEdit(modal.expense.id, data)}
+          onDelete={async () => {
+            if (await deleteExpense(modal.expense.id)) setModal({ kind: 'closed' });
+          }}
         />
       )}
       {modal.kind === 'income' && (
@@ -210,6 +215,9 @@ export function FinancasPage() {
           initial={modal.income}
           onCancel={() => setModal({ kind: 'closed' })}
           onSubmit={(data) => handleEditIncome(modal.income.id, data)}
+          onDelete={async () => {
+            if (await deleteIncome(modal.income.id)) setModal({ kind: 'closed' });
+          }}
         />
       )}
       {modal.kind === 'income-sources' && summary && (

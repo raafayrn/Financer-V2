@@ -1,14 +1,14 @@
 import { AnimatePresence, motion } from 'framer-motion';
-import { useEffect, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import type { AccountKind } from '../../api/types';
 import { BrandIcon } from '../../components/BrandIcon';
 import { Dropdown } from '../../components/Dropdown';
-import { DownloadIcon, FilterIcon, RepeatIcon, SearchIcon, TrashIcon } from '../../components/icons';
+import { FilterIcon, SearchIcon } from '../../components/icons';
 import { RowMenu } from '../../components/RowMenu';
 import { buildFaturaCsv, downloadCsv, isCardExpense } from '../../lib/faturaCsv';
 import { springSheet } from '../../lib/motion';
-import { formatCurrency, monthName } from '../../utils/format';
+import { formatCurrency, formatDayMonth, monthName, todayIso } from '../../utils/format';
 import { useFinancas } from './context';
 import type { FinancasCtx } from './context';
 
@@ -61,8 +61,6 @@ export function LancamentosTab() {
     categoryById,
     accountById,
     openModal,
-    deleteExpense,
-    deleteIncome,
     year,
     month,
   } = useFinancas();
@@ -74,18 +72,8 @@ export function LancamentosTab() {
   const [typeFilter, setTypeFilter] = useState<TypeFilter>('all');
   const [recurringOnly, setRecurringOnly] = useState(false);
   const [sortMode, setSortMode] = useState<SortMode>('date-desc');
-  const [searchOpen, setSearchOpen] = useState(false);
   const [query, setQuery] = useState('');
-  const searchRef = useRef<HTMLInputElement>(null);
-
-  useEffect(() => {
-    if (searchOpen) searchRef.current?.focus();
-  }, [searchOpen]);
-
-  function closeSearch() {
-    setQuery('');
-    setSearchOpen(false);
-  }
+  const navigate = useNavigate();
 
   // Cada palavra da busca tem de aparecer em algum lugar da linha (nome,
   // categoria, conta ou valor) — "uber nov" acha "Uber *Trip" de novembro.
@@ -147,331 +135,259 @@ export function LancamentosTab() {
   // Só agrupa por data quando a ordem é cronológica — ordenado por valor, um
   // cabeçalho de data por linha não diria nada.
   const grouped = sortMode === 'date-desc';
+  const today = todayIso();
+  const signedOf = (item: LedgerItem) => (item.kind === 'expense' ? -item.data.amount : item.data.amount);
+
+  // O que já aconteceu fica agrupado por dia, do mais recente ao mais antigo.
+  // Parcelas e fixas com data futura no mês vão para "Agendados", no fim e em
+  // ordem de data — antes apareciam no topo por terem a data mais alta.
   const groups: { date: string; items: LedgerItem[]; total: number }[] = [];
+  const scheduled = grouped
+    ? filtered.filter((i) => i.data.date > today).sort((a, b) => a.data.date.localeCompare(b.data.date))
+    : [];
   if (grouped) {
     for (const item of filtered) {
+      if (item.data.date > today) continue;
       const last = groups[groups.length - 1];
-      const signed = item.kind === 'expense' ? -item.data.amount : item.data.amount;
       if (last && last.date === item.data.date) {
         last.items.push(item);
-        last.total += signed;
+        last.total += signedOf(item);
       } else {
-        groups.push({ date: item.data.date, items: [item], total: signed });
+        groups.push({ date: item.data.date, items: [item], total: signedOf(item) });
       }
     }
   }
+  const scheduledTotal = scheduled.reduce((acc, i) => acc + signedOf(i), 0);
 
-  const spentItems = filtered.filter((i) => i.kind === 'expense');
-  const spentTotal = spentItems.reduce((acc, i) => acc + i.data.amount, 0);
-  const largest = filtered.reduce((acc, i) => Math.max(acc, i.data.amount), 0);
-  // Média só das despesas — misturar receitas na conta distorceria o valor.
-  const average = spentItems.length > 0 ? spentTotal / spentItems.length : 0;
+  // Resumo do que está na tela (respeita busca e filtros).
+  const outs = filtered.filter((i) => i.kind === 'expense');
+  const ins = filtered.filter((i) => i.kind === 'income');
+  const outTotal = outs.reduce((acc, i) => acc + i.data.amount, 0);
+  const inTotal = ins.reduce((acc, i) => acc + i.data.amount, 0);
+
+  /** "−R$ 1.525,02" / "+R$ 150,00" — o total do dia, em cor neutra. */
+  function signedMoney(v: number): string {
+    return `${v < 0 ? '−' : '+'}${formatCurrency(Math.abs(v))}`;
+  }
 
   /**
-   * Uma linha = descrição em cima, metadados embaixo (categoria · conta) e o
-   * valor à direita. Antes eram cinco colunas disputando espaço; separar em
-   * dois níveis deixa claro o que é o lançamento e o que é contexto.
+   * Uma linha: nome em cima, contexto embaixo (categoria, tipo e conta, se não
+   * for o cartão) e o valor sempre na mesma coluna, à direita. A linha inteira
+   * abre a edição — o "Excluir" mora dentro dela.
    */
-  function renderRow(item: LedgerItem) {
+  function renderRow(item: LedgerItem, showDate = false) {
+    const d = item.data;
+    const isIncome = item.kind === 'income';
+    const cat = item.kind === 'expense' && item.data.categoryId ? categoryById.get(item.data.categoryId) : undefined;
+    const acc = d.accountId ? accountById.get(d.accountId) : undefined;
+
+    let kindLabel: string | null = null;
+    let name = d.description;
     if (item.kind === 'expense') {
       const e = item.data;
-      const cat = e.categoryId ? categoryById.get(e.categoryId) : undefined;
-      const color = cat?.color ?? 'var(--text-faint)';
-      const acc = e.accountId ? accountById.get(e.accountId) : undefined;
-      const badge = e.recurringExpenseId
-        ? { label: 'Fixa', title: 'Lançada automaticamente pela despesa fixa' }
-        : e.installmentGroupId
-          ? {
-              label: `Parcela ${e.installmentNo}/${e.installmentTotal}`,
-              title: `Parcela ${e.installmentNo} de ${e.installmentTotal}`,
-            }
-          : e.recurring
-            ? { label: 'Recorrente', title: 'Marcada como recorrente' }
-            : null;
-
-      return (
-        <div key={`exp-${e.id}`} className="ms-ledger-row">
-          <BrandIcon description={e.description} fallbackColor={cat?.color} size={32} />
-          <span className="ms-ledger-main">
-            <span className="ms-ledger-title">
-              <span className="ms-ledger-name">{e.description}</span>
-              {/* O valor anda junto do nome: ler "o quê" e "quanto" numa
-                  varredura só, sem o olho atravessar a linha inteira. */}
-              <span className="ms-ledger-amount ms-neg">−{formatCurrency(e.amount)}</span>
-              {badge && (
-                <span className="ms-ledger-badge" title={badge.title}>
-                  {badge.label}
-                </span>
-              )}
-            </span>
-            <span className="ms-ledger-meta">
-              <span style={{ color }}>{cat?.name ?? 'Sem categoria'}</span>
-              <span className="ms-ledger-sep">·</span>
-              {acc?.name ?? 'Sem conta'}
-            </span>
-          </span>
-          <RowMenu
-            ariaLabel={`Ações de ${e.description}`}
-            items={[
-              { label: 'Editar', onSelect: () => openModal({ kind: 'edit', expense: e }) },
-              { label: 'Excluir', danger: true, onSelect: () => void deleteExpense(e.id) },
-            ]}
-          />
-        </div>
-      );
+      if (e.recurringExpenseId) kindLabel = 'fixa';
+      else if (e.installmentGroupId) {
+        kindLabel = `parcela ${e.installmentNo}/${e.installmentTotal}`;
+        // "Levi's (2/2)" mais "parcela 2/2" repetia a mesma informação.
+        name = name.replace(/\s*\(\d+\/\d+\)\s*$/, '');
+      } else if (e.recurring) kindLabel = 'recorrente';
     }
 
-    const i = item.data;
-    const acc = i.accountId ? accountById.get(i.accountId) : undefined;
+    const meta = [
+      showDate ? formatDayMonth(d.date) : null,
+      isIncome ? 'Receita' : (cat?.name ?? 'Sem categoria'),
+      kindLabel,
+      // O cartão é o caso comum; só vale dizer a conta quando é outra.
+      acc && acc.kind !== 'CREDIT_CARD' ? acc.name : null,
+    ].filter(Boolean);
+
     return (
-      <div key={`inc-${i.id}`} className="ms-ledger-row">
-        <BrandIcon description={i.description} fallbackColor="var(--ok)" size={32} />
-        <span className="ms-ledger-main">
-          <span className="ms-ledger-title">
-            <span className="ms-ledger-name">{i.description}</span>
-            <span className="ms-ledger-amount ms-pos">+{formatCurrency(i.amount)}</span>
-          </span>
-          <span className="ms-ledger-meta">
-            <span style={{ color: 'var(--ok)' }}>Receita</span>
-            <span className="ms-ledger-sep">·</span>
-            {acc?.name ?? 'Sem conta'}
+      <button
+        type="button"
+        key={`${item.kind}-${d.id}`}
+        className={`ms-tx-row${showDate && d.date > today ? ' ms-tx-later' : ''}`}
+        onClick={() =>
+          item.kind === 'expense'
+            ? openModal({ kind: 'edit', expense: item.data })
+            : openModal({ kind: 'edit-income', income: item.data })
+        }
+      >
+        <BrandIcon description={d.description} fallbackColor={isIncome ? 'var(--ok)' : cat?.color} size={34} />
+        <span className="ms-tx-main">
+          <span className="ms-tx-name">{name}</span>
+          <span className="ms-tx-meta">
+            {!isIncome && (
+              <span className="ms-tx-dot" style={{ background: cat?.color ?? 'var(--text-faint)' }} />
+            )}
+            {meta.join(' · ')}
           </span>
         </span>
-        <RowMenu
-          ariaLabel={`Ações de ${i.description}`}
-          items={[
-            { label: 'Editar', onSelect: () => openModal({ kind: 'edit-income', income: i }) },
-            { label: 'Excluir', danger: true, onSelect: () => void deleteIncome(i.id) },
-          ]}
-        />
-      </div>
+        <span className={`ms-tx-amount${isIncome ? ' ms-pos' : ''}`}>
+          {isIncome ? '+' : '−'}
+          {formatCurrency(d.amount)}
+        </span>
+      </button>
     );
   }
 
+  const moreItems = [
+    { label: 'Despesas fixas', onSelect: () => navigate('/financas/recorrentes') },
+    ...(cardCount > 0
+      ? [
+          {
+            label: 'Baixar planilha da fatura',
+            onSelect: () => downloadCsv(buildFaturaCsv(expenses, accountById, categoryById, year, month)),
+          },
+        ]
+      : []),
+    ...(ledger.length > 0
+      ? [
+          {
+            label: `Limpar ${monthName(month).toLowerCase()}`,
+            danger: true,
+            onSelect: () => openModal({ kind: 'clear-month' }),
+          },
+        ]
+      : []),
+  ];
+
+  const segment = <T extends string>(value: T, current: T, set: (v: T) => void, label: string) => (
+    <button key={value} className={`ms-segment-item${current === value ? ' active' : ''}`} onClick={() => set(value)}>
+      <span>{label}</span>
+    </button>
+  );
+
   return (
-    <div className="ms-grid-main-side">
-      <section className="ms-card">
-        <div className="ms-card-head">
-          <h3 className="ms-card-title">Lançamentos</h3>
-          <span className="ms-muted">{filtered.length}</span>
-          <div className="ms-card-actions">
-            <Link
-              className="ms-btn"
-              to="/financas/recorrentes"
-              title="Despesas fixas (lançadas automaticamente todo mês)"
-            >
-              <RepeatIcon />
-              Fixas
-            </Link>
-            <button
-              className={`ms-btn${query ? ' ms-btn-on' : ''}`}
-              aria-expanded={searchOpen}
-              onClick={() => (searchOpen ? closeSearch() : setSearchOpen(true))}
-            >
-              <SearchIcon />
-              Buscar
-            </button>
-            <button
-              className={`ms-btn${filtersActive ? ' ms-btn-on' : ''}`}
-              onClick={() => setFiltersOpen((o) => !o)}
-            >
-              <FilterIcon />
-              Filtros
-            </button>
-            <button
-              className="ms-btn"
-              title={`Baixar planilha da fatura do cartão de ${monthName(month).toLowerCase()} (CSV)`}
-              disabled={cardCount === 0}
-              onClick={() =>
-                downloadCsv(buildFaturaCsv(expenses, accountById, categoryById, year, month))
-              }
-            >
-              <DownloadIcon />
-              Planilha
-            </button>
-            <button
-              className="ms-btn"
-              title="Limpar lançamentos deste mês"
-              disabled={ledger.length === 0}
-              onClick={() => openModal({ kind: 'clear-month' })}
-            >
-              <TrashIcon />
-              Limpar
-            </button>
-            <button className="ms-btn ms-btn-primary" onClick={() => openModal({ kind: 'create' })}>
-              + Novo
-            </button>
-          </div>
-        </div>
+    <section className="ms-card ms-tx">
+      {/* Busca, filtros e o resto num "⋯": antes eram seis botões em duas linhas. */}
+      <div className="ms-tx-toolbar">
+        <label className="ms-tx-search">
+          <SearchIcon />
+          <input
+            type="search"
+            placeholder="Buscar lançamento"
+            aria-label="Buscar por nome, categoria, conta ou valor"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') setQuery('');
+            }}
+          />
+        </label>
+        <button
+          type="button"
+          className={`ms-tx-tool${filtersActive || filtersOpen ? ' on' : ''}`}
+          aria-label="Filtros"
+          aria-expanded={filtersOpen}
+          onClick={() => setFiltersOpen((o) => !o)}
+        >
+          <FilterIcon />
+          {filtersActive && <span className="ms-tx-tool-dot" />}
+        </button>
+        <RowMenu ariaLabel="Mais opções" items={moreItems} />
+      </div>
 
-        {searchOpen && (
-          <div className="ms-search-row">
-            <SearchIcon />
-            <input
-              ref={searchRef}
-              type="search"
-              className="ms-search-input"
-              placeholder="Buscar por nome, categoria, conta ou valor"
-              aria-label="Buscar lançamentos"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Escape') closeSearch();
-              }}
-            />
-            {query && (
-              <span className="ms-muted ms-search-count">
-                {filtered.length} {filtered.length === 1 ? 'resultado' : 'resultados'}
+      <AnimatePresence initial={false}>
+        {filtersOpen && (
+          <motion.div
+            className="ms-filters"
+            style={{ overflow: 'hidden' }}
+            initial={{ height: 0, opacity: 0 }}
+            animate={{ height: 'auto', opacity: 1 }}
+            exit={{ height: 0, opacity: 0 }}
+            transition={springSheet}
+          >
+            <div className="ms-filter-row">
+              <span className="ms-label">Categoria</span>
+              <Dropdown
+                value={categoryFilter}
+                onChange={setCategoryFilter}
+                ariaLabel="Categoria"
+                options={[
+                  { value: 'all', label: 'Todas' },
+                  ...categories.map((c) => ({ value: c.id, label: c.name })),
+                ]}
+              />
+            </div>
+            <div className="ms-filter-row">
+              <span className="ms-label">Conta</span>
+              <div className="ms-segment">
+                {segment<TypeFilter>('all', typeFilter, setTypeFilter, 'Todas')}
+                {(['CREDIT_CARD', 'FOOD_VOUCHER', 'WALLET'] as AccountKind[]).map((kind) =>
+                  segment<TypeFilter>(kind, typeFilter, setTypeFilter, TYPE_FILTER_LABEL[kind]),
+                )}
+              </div>
+            </div>
+            <div className="ms-filter-row">
+              <span className="ms-label">Ordenar por</span>
+              <div className="ms-segment">
+                {segment<SortMode>('date-desc', sortMode, setSortMode, 'Data')}
+                {segment<SortMode>('amount-desc', sortMode, setSortMode, 'Maior valor')}
+                {segment<SortMode>('amount-asc', sortMode, setSortMode, 'Menor valor')}
+              </div>
+            </div>
+            <div className="ms-filter-row">
+              <span className="ms-label">Somente recorrentes</span>
+              <span className="switch">
+                <input type="checkbox" checked={recurringOnly} onChange={(e) => setRecurringOnly(e.target.checked)} />
+                <span className="switch-track">
+                  <span className="switch-thumb" />
+                </span>
               </span>
+            </div>
+            {filtersActive && (
+              <button className="ms-btn ms-btn-ghost" onClick={resetFilters}>
+                Limpar filtros
+              </button>
             )}
-          </div>
+          </motion.div>
         )}
+      </AnimatePresence>
 
-        <AnimatePresence initial={false}>
-          {filtersOpen && (
-            <motion.div
-              className="ms-filters"
-              style={{ overflow: 'hidden' }}
-              initial={{ height: 0, opacity: 0 }}
-              animate={{ height: 'auto', opacity: 1 }}
-              exit={{ height: 0, opacity: 0 }}
-              transition={springSheet}
-            >
-              <div className="ms-filter-row">
-                <span className="ms-label">Categoria</span>
-                <Dropdown
-                  value={categoryFilter}
-                  onChange={setCategoryFilter}
-                  ariaLabel="Categoria"
-                  options={[
-                    { value: 'all', label: 'Todas' },
-                    ...categories.map((c) => ({ value: c.id, label: c.name })),
-                  ]}
-                />
+      <div className="ms-tx-summary">
+        <div>
+          <span>Saídas · {outs.length}</span>
+          <b>{formatCurrency(outTotal)}</b>
+        </div>
+        <div>
+          <span>Entradas · {ins.length}</span>
+          <b className={inTotal > 0 ? 'ms-pos' : undefined}>{formatCurrency(inTotal)}</b>
+        </div>
+      </div>
+
+      {filtered.length === 0 ? (
+        <p className="empty">
+          {ledger.length === 0
+            ? 'Nenhum lançamento neste mês.'
+            : query
+              ? `Nada encontrado para "${query.trim()}" neste mês.`
+              : 'Nenhum lançamento com esses filtros.'}
+        </p>
+      ) : grouped ? (
+        <>
+          {groups.map((g) => (
+            <div key={g.date} className="ms-tx-group">
+              <div className="ms-tx-group-head">
+                <span>{groupDate(g.date)}</span>
+                <span>{signedMoney(g.total)}</span>
               </div>
-
-              <div className="ms-filter-row">
-                <span className="ms-label">Tipo</span>
-                <div className="ms-segment">
-                  <button
-                    className={`ms-segment-item${typeFilter === 'all' ? ' active' : ''}`}
-                    onClick={() => setTypeFilter('all')}
-                  >
-                    <span>Todos</span>
-                  </button>
-                  {(['FOOD_VOUCHER', 'WALLET', 'CREDIT_CARD'] as AccountKind[]).map((kind) => (
-                    <button
-                      key={kind}
-                      className={`ms-segment-item${typeFilter === kind ? ' active' : ''}`}
-                      onClick={() => setTypeFilter(kind)}
-                    >
-                      <span>{TYPE_FILTER_LABEL[kind]}</span>
-                    </button>
-                  ))}
-                </div>
+              {g.items.map((it) => renderRow(it))}
+            </div>
+          ))}
+          {scheduled.length > 0 && (
+            <div className="ms-tx-group">
+              <div className="ms-tx-group-head">
+                <span>Agendados neste mês</span>
+                <span>{signedMoney(scheduledTotal)}</span>
               </div>
-
-              <div className="ms-filter-row">
-                <span className="ms-label">Ordenar por</span>
-                <div className="ms-segment">
-                  <button
-                    className={`ms-segment-item${sortMode === 'date-desc' ? ' active' : ''}`}
-                    onClick={() => setSortMode('date-desc')}
-                  >
-                    <span>Mais recentes</span>
-                  </button>
-                  <button
-                    className={`ms-segment-item${sortMode === 'amount-desc' ? ' active' : ''}`}
-                    onClick={() => setSortMode('amount-desc')}
-                  >
-                    <span>Valor ↓</span>
-                  </button>
-                  <button
-                    className={`ms-segment-item${sortMode === 'amount-asc' ? ' active' : ''}`}
-                    onClick={() => setSortMode('amount-asc')}
-                  >
-                    <span>Valor ↑</span>
-                  </button>
-                </div>
-              </div>
-
-              <div className="ms-filter-row">
-                <span className="ms-label">Somente recorrentes</span>
-                <span className="switch">
-                  <input
-                    type="checkbox"
-                    checked={recurringOnly}
-                    onChange={(e) => setRecurringOnly(e.target.checked)}
-                  />
-                  <span className="switch-track">
-                    <span className="switch-thumb" />
-                  </span>
-                </span>
-              </div>
-
-              {filtersActive && (
-                <button className="ms-btn ms-btn-ghost" onClick={resetFilters}>
-                  Limpar filtros
-                </button>
-              )}
-            </motion.div>
+              {scheduled.map((it) => renderRow(it, true))}
+            </div>
           )}
-        </AnimatePresence>
-
-        {filtered.length === 0 ? (
-          <p className="empty">
-            {ledger.length === 0
-              ? 'Nenhum lançamento neste mês.'
-              : query
-                ? `Nada encontrado para "${query.trim()}" neste mês.`
-                : 'Nenhum lançamento com esses filtros.'}
-          </p>
-        ) : grouped ? (
-          groups.map((g) => (
-            <div key={g.date} className="ms-ledger-group">
-              <div className="ms-ledger-group-head">
-                <span className="ms-ledger-group-date">{groupDate(g.date)}</span>
-                <span className="ms-ledger-group-count">
-                  {g.items.length} {g.items.length === 1 ? 'lançamento' : 'lançamentos'}
-                </span>
-                <span className={`ms-ledger-group-total ${g.total >= 0 ? 'ms-pos' : 'ms-neg'}`}>
-                  {g.total >= 0 ? '+' : '−'}
-                  {formatCurrency(Math.abs(g.total))}
-                </span>
-              </div>
-              {g.items.map(renderRow)}
-            </div>
-          ))
-        ) : (
-          <>{filtered.map(renderRow)}</>
-        )}
-      </section>
-
-      <section className="ms-card">
-        <div className="ms-card-head">
-          <h3 className="ms-card-title">Resumo</h3>
-        </div>
-        <div className="ms-card-body">
-          <dl className="ms-summary">
-            <div className="ms-summary-row">
-              <dt>Total de lançamentos</dt>
-              <dd>{filtered.length}</dd>
-            </div>
-            <div className="ms-summary-row">
-              <dt>Maior lançamento</dt>
-              <dd>{formatCurrency(largest)}</dd>
-            </div>
-            <div className="ms-summary-row">
-              <dt>Lançamento médio</dt>
-              <dd>{formatCurrency(average)}</dd>
-            </div>
-            <div className="ms-summary-row">
-              <dt>Total gasto</dt>
-              <dd>{formatCurrency(spentTotal)}</dd>
-            </div>
-          </dl>
-        </div>
-      </section>
-    </div>
+        </>
+      ) : (
+        <div className="ms-tx-group">{filtered.map((it) => renderRow(it, true))}</div>
+      )}
+    </section>
   );
 }
+

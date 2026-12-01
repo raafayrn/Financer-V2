@@ -8,37 +8,19 @@ import type {
   Category,
   Expense,
   Income,
-  IncomeInput,
   StudiesOverview,
   Summary,
 } from '../../api/types';
 import { useMonth } from '../../context/MonthContext';
 import { useDataChanged } from '../../lib/dataEvents';
 import { useHideValues } from '../../lib/hideValues';
-import {
-  formatCurrency,
-  formatDayMonth,
-  lastMonths,
-  monthShort,
-} from '../../utils/format';
-import {
-  CATEGORY_COLORS,
-  CATEGORY_LABELS,
-  classesForIso,
-  daysUntil,
-  todayIsoStr,
-} from '../../lib/studies';
-import { IncomeFormModal } from '../../components/IncomeFormModal';
+import { formatCurrency, formatDayMonth, lastMonths, monthShort } from '../../utils/format';
+import { CATEGORY_LABELS, classesForIso, daysUntil, todayIsoStr } from '../../lib/studies';
 import { useQuickActions } from '../../components/QuickActions';
-import { EyeIcon, EyeOffIcon, MinusIcon, PlusIcon } from '../../components/icons';
+import { EyeIcon, EyeOffIcon, MinusIcon } from '../../components/icons';
 
-/** "faltam N dias" curto, para os chips de contagem. */
-function shortCountdown(days: number): string {
-  if (days < 0) return `${Math.abs(days)}d atraso`;
-  if (days === 0) return 'Hoje';
-  if (days === 1) return 'Amanhã';
-  return `${days}d`;
-}
+/** Quantos dias à frente o "Próximos dias" olha. */
+const AHEAD_DAYS = 7;
 
 interface MonthBar {
   year: number;
@@ -58,17 +40,63 @@ interface DashboardData {
   months: MonthBar[];
 }
 
+/** Um item da linha do tempo "Próximos dias": aula, prova, tarefa ou evento. */
+interface DayItem {
+  key: string;
+  /** Dia do item (AAAA-MM-DD); tarefa atrasada vai para o grupo "Atrasadas". */
+  date: string;
+  time: string | null;
+  title: string;
+  sub: string | null;
+  kind: 'aula' | 'prova' | 'tarefa' | 'evento';
+  to: string;
+  chip: string;
+  tone: 'neutral' | 'ok' | 'warn' | 'danger';
+  muted?: boolean;
+}
+
+const WEEKDAYS = ['domingo', 'segunda', 'terça', 'quarta', 'quinta', 'sexta', 'sábado'];
+
+function addDaysIso(iso: string, days: number): string {
+  const [y, m, d] = iso.split('-').map(Number);
+  const dt = new Date(y, m - 1, d + days);
+  return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
+}
+
+/** "Hoje · terça", "Amanhã · quarta", "Sexta · 05/12". */
+function dayGroupLabel(iso: string, today: string): string {
+  const [y, m, d] = iso.split('-').map(Number);
+  const weekday = WEEKDAYS[new Date(y, m - 1, d).getDay()];
+  if (iso === today) return `Hoje · ${weekday}`;
+  if (iso === addDaysIso(today, 1)) return `Amanhã · ${weekday}`;
+  return `${weekday.charAt(0).toUpperCase()}${weekday.slice(1)} · ${formatDayMonth(iso)}`;
+}
+
+/** "hoje", "ontem" ou "29/11" — embaixo do nome do lançamento. */
+function entryDayLabel(iso: string, today: string): string {
+  if (iso === today) return 'hoje';
+  if (iso === addDaysIso(today, -1)) return 'ontem';
+  return formatDayMonth(iso);
+}
+
+/** "prova hoje", "prova amanhã", "prova em 4 dias". */
+function countdown(prefix: string, days: number): string {
+  if (days === 0) return `${prefix} hoje`;
+  if (days === 1) return `${prefix} amanhã`;
+  return `${prefix} em ${days} dias`;
+}
+
 /**
- * Gasto dos últimos 6 meses ("Profit and Loss" do print): barra escura é o
- * gasto, a hachurada verde é o que sobrou da meta de gasto do mês (quando há
- * meta definida em Ajustes). O mês aberto fica em laranja.
+ * Gasto dos últimos 6 meses: barra escura é o gasto, a hachurada verde é o que
+ * sobrou da meta (quando há meta em Ajustes). O mês aberto fica em laranja.
+ * Só no computador — no celular a página inicial fica no que se olha todo dia.
  */
 function MonthBars({ months, year, month, mask }: { months: MonthBar[]; year: number; month: number; mask: (v: string) => string }) {
   const [hover, setHover] = useState<number | null>(null);
   const max = Math.max(1, ...months.map((m) => Math.max(m.spent, m.budget)));
   const anyBudget = months.some((m) => m.budget > 0);
   return (
-    <section className="ms-card">
+    <section className="ms-card span-12 ms-only-desktop">
       <div className="ms-card-head ms-card-head-plain">
         <div>
           <h3 className="ms-card-title">Gastos por mês</h3>
@@ -92,8 +120,6 @@ function MonthBars({ months, year, month, mask }: { months: MonthBar[]; year: nu
           {months.map((m, i) => {
             const current = m.year === year && m.month === month;
             const left = m.budget > m.spent ? m.budget - m.spent : 0;
-            // Botão para o valor aparecer também com toque (PWA) e teclado,
-            // não só com o mouse por cima.
             return (
               <button
                 type="button"
@@ -141,7 +167,6 @@ export function DashboardPage() {
     months: [],
   });
   const [loading, setLoading] = useState(true);
-  const [incomeOpen, setIncomeOpen] = useState(false);
   const { hidden: hideValues, toggle: toggleHideValues, mask } = useHideValues();
 
   const load = useCallback(async () => {
@@ -172,64 +197,8 @@ export function DashboardPage() {
     void load();
   }, [load]);
 
-  // Gasto lançado pelo "+" do dock ou pelo assistente.
+  // Gasto lançado pelo "+" do dock, por um atalho ou pelo assistente.
   useDataChanged(() => void load());
-
-  async function handleCreateIncome(input: IncomeInput) {
-    await api.createIncome(input);
-    setIncomeOpen(false);
-    await load();
-  }
-
-  const { summary, expenses, incomes, categories, accounts, studies, agendaEvents, months } = data;
-  const categoryById = new Map(categories.map((c) => [c.id, c]));
-
-  const recentEntries = [
-    ...expenses.map((e) => ({ ...e, kind: 'expense' as const })),
-    ...incomes.map((i) => ({ ...i, kind: 'income' as const, categoryId: null as string | null })),
-  ]
-    .sort((a, b) => b.date.localeCompare(a.date))
-    .slice(0, 6);
-
-  const subjects = studies?.subjects ?? [];
-  const subjectById = (id: string | null) => subjects.find((s) => s.id === id);
-
-  const upcomingExams = (studies?.upcomingExams ?? [])
-    .map((e) => ({ ...e, daysLeft: daysUntil(e.date) }))
-    .filter((e) => e.daysLeft >= 0)
-    .sort((a, b) => a.daysLeft - b.daysLeft)
-    .slice(0, 4);
-
-  const upcomingEvents = agendaEvents
-    .map((ev) => ({ ...ev, daysLeft: daysUntil(ev.date) }))
-    .filter((ev) => ev.daysLeft >= 0 && ev.daysLeft <= 30)
-    .sort((a, b) => a.daysLeft - b.daysLeft || (a.time ?? '').localeCompare(b.time ?? ''))
-    .slice(0, 5);
-
-  const pendingTasks = (studies?.pendingTasks ?? [])
-    .filter((t) => !t.done)
-    .sort((a, b) => {
-      if (!a.dueDate && !b.dueDate) return 0;
-      if (!a.dueDate) return 1;
-      if (!b.dueDate) return -1;
-      return a.dueDate.localeCompare(b.dueDate);
-    })
-    .slice(0, 5);
-
-  const today = todayIsoStr();
-  const todayClasses = classesForIso(today);
-  const nowMinutes = new Date().getHours() * 60 + new Date().getMinutes();
-
-  const fixed = summary?.accounts.fixed ?? 0;
-  const variable = summary?.accounts.variable ?? 0;
-  const invoice = fixed + variable;
-  const fixedPct = invoice > 0 ? (fixed / invoice) * 100 : 0;
-  const salaryLeft = (summary?.income.salary ?? 0) - fixed - variable;
-  const voucherLeft = (summary?.income.voucher ?? 0) - (summary?.accounts.foodVoucher ?? 0);
-  const wallet = summary?.walletBalance ?? 0;
-  const available = (summary?.income.total ?? 0) + wallet;
-  const spentNoWallet = available - (summary?.remaining ?? 0);
-  const usedPct = Math.round((summary?.percentUsed ?? 0) * 100);
 
   if (loading) {
     return (
@@ -239,24 +208,130 @@ export function DashboardPage() {
     );
   }
 
-  // "quarta, 11 de novembro" — o dia por extenso diz mais que "Qua".
-  const todayLabel = new Intl.DateTimeFormat('pt-BR', { weekday: 'long', day: 'numeric', month: 'long' }).format(
-    new Date(),
-  );
+  const { summary, expenses, incomes, categories, accounts, studies, agendaEvents, months } = data;
+  const today = todayIsoStr();
+  const categoryById = new Map(categories.map((c) => [c.id, c]));
 
-  const statusTone =
-    summary?.status === 'over' ? 'ms-delta-bad' : summary?.status === 'warning' ? 'ms-delta-warn' : 'ms-delta-good';
+  // ---------- Saldo ----------
+  const fixed = summary?.accounts.fixed ?? 0;
+  const variable = summary?.accounts.variable ?? 0;
+  const invoice = fixed + variable;
+  const remaining = summary?.remaining ?? 0;
+  const salaryLeft = (summary?.income.salary ?? 0) - fixed - variable;
+  const voucherLeft = (summary?.income.voucher ?? 0) - (summary?.accounts.foodVoucher ?? 0);
+  const wallet = summary?.walletBalance ?? 0;
+  // A barra tem duas partes: a fatura do cartão e o que ainda está livre.
+  // Passou do limite, a fatura ocupa a barra toda e o "livre" vira "passou".
+  const barTotal = invoice + Math.max(remaining, 0);
+  const invoicePct = remaining < 0 ? 100 : barTotal > 0 ? (invoice / barTotal) * 100 : 0;
+
+  // ---------- Últimos lançamentos ----------
+  // Só o que já aconteceu: parcelas e fixas com data futura no mês não são
+  // "últimos" — elas apareciam no topo por terem a data mais alta.
+  const recentEntries = [
+    ...expenses.map((e) => ({ ...e, kind: 'expense' as const, createdAt: e.createdAt })),
+    ...incomes.map((i) => ({ ...i, kind: 'income' as const, categoryId: null as string | null, createdAt: '' })),
+  ]
+    .filter((e) => e.date <= today)
+    // No mesmo dia, o lançado por último vem primeiro.
+    .sort((a, b) => b.date.localeCompare(a.date) || b.createdAt.localeCompare(a.createdAt))
+    .slice(0, 5);
+
+  // ---------- Próximos dias ----------
+  const subjects = studies?.subjects ?? [];
+  const subjectName = (id: string | null) => subjects.find((s) => s.id === id)?.name ?? null;
+  const lastDay = addDaysIso(today, AHEAD_DAYS);
+  const inWindow = (iso: string) => iso >= today && iso <= lastDay;
+  const nowMinutes = new Date().getHours() * 60 + new Date().getMinutes();
+
+  const dayItems: DayItem[] = [];
+  // Aulas: só as de hoje — a semana inteira afogaria o resto da lista.
+  for (const c of classesForIso(today)) {
+    const [startStr, endStr] = c.time.split('–');
+    const [sh, sm] = startStr.split(':').map(Number);
+    const [eh, em] = endStr.split(':').map(Number);
+    const ongoing = nowMinutes >= sh * 60 + sm && nowMinutes < eh * 60 + em;
+    const done = nowMinutes >= eh * 60 + em;
+    dayItems.push({
+      key: `aula-${c.time}`,
+      date: today,
+      time: startStr,
+      title: c.name,
+      sub: null,
+      kind: 'aula',
+      to: '/agenda',
+      chip: ongoing ? 'agora' : done ? 'concluída' : 'aula',
+      tone: ongoing ? 'ok' : 'neutral',
+      muted: done,
+    });
+  }
+  for (const exam of studies?.upcomingExams ?? []) {
+    if (!inWindow(exam.date)) continue;
+    const days = daysUntil(exam.date);
+    dayItems.push({
+      key: `prova-${exam.id}`,
+      date: exam.date,
+      time: null,
+      title: exam.title,
+      sub: subjectName(exam.subjectId),
+      kind: 'prova',
+      to: '/estudos/provas',
+      chip: countdown('prova', days),
+      tone: days <= 3 ? 'danger' : 'warn',
+    });
+  }
+  for (const task of studies?.pendingTasks ?? []) {
+    if (task.done || !task.dueDate || task.dueDate > lastDay) continue;
+    const late = task.dueDate < today;
+    dayItems.push({
+      key: `tarefa-${task.id}`,
+      date: late ? 'atrasada' : task.dueDate,
+      time: null,
+      title: task.title,
+      sub: subjectName(task.subjectId),
+      kind: 'tarefa',
+      to: '/estudos/tarefas',
+      chip: late ? `atrasada ${formatDayMonth(task.dueDate)}` : 'tarefa',
+      tone: late ? 'danger' : 'warn',
+    });
+  }
+  for (const ev of agendaEvents) {
+    if (!inWindow(ev.date)) continue;
+    dayItems.push({
+      key: `evento-${ev.id}`,
+      date: ev.date,
+      time: ev.time,
+      title: ev.title,
+      sub: null,
+      kind: 'evento',
+      to: '/agenda',
+      chip: CATEGORY_LABELS[ev.category].toLowerCase(),
+      tone: 'neutral',
+    });
+  }
+  // Atrasadas primeiro; depois por dia e, no dia, por hora (sem hora no fim).
+  dayItems.sort(
+    (a, b) =>
+      (a.date === 'atrasada' ? -1 : 0) - (b.date === 'atrasada' ? -1 : 0) ||
+      a.date.localeCompare(b.date) ||
+      (a.time ?? '99').localeCompare(b.time ?? '99'),
+  );
+  const dayGroups: { label: string; items: DayItem[] }[] = [];
+  for (const item of dayItems) {
+    const label = item.date === 'atrasada' ? 'Atrasadas' : dayGroupLabel(item.date, today);
+    const last = dayGroups[dayGroups.length - 1];
+    if (last && last.label === label) last.items.push(item);
+    else dayGroups.push({ label, items: [item] });
+  }
 
   /*
-   * Ordem pelo uso do dia a dia (nov/2026): em cima o que se olha toda hora —
-   * quanto ainda dá pra gastar, o saldo de cada conta e os botões de lançar;
-   * do lado, o dia (aulas e eventos) e o que está pendente (provas e tarefas).
-   * Embaixo, o detalhe financeiro. No celular a grade vira uma coluna na
-   * mesma ordem do código.
+   * Ordem do celular (dez/2026): o saldo com as contas, o que foi lançado por
+   * último e o que vem pela frente na faculdade. No computador as três viram
+   * colunas, e o gráfico dos meses fica embaixo.
    */
   return (
     <div className="ms-grid12 ms-home">
-      {/* ================= Saldo: quanto ainda posso gastar ================= */}
+      {/* ================= Saldo e contas ================= */}
       <section className={`ms-card ms-balance span-4 status-${summary?.status ?? 'ok'}`}>
         <div className="ms-balance-top">
           <span className="ms-kpi-label">Ainda posso gastar</span>
@@ -271,200 +346,50 @@ export function DashboardPage() {
             {hideValues ? <EyeOffIcon /> : <EyeIcon />}
           </button>
         </div>
-        <span className="ms-balance-value">{mask(formatCurrency(summary?.remaining ?? 0))}</span>
+        <span className={`ms-balance-value${remaining < 0 ? ' neg' : ''}`}>{mask(formatCurrency(remaining))}</span>
 
-        {/* O antigo card "Limite do mês" mora aqui: responde à mesma pergunta. */}
-        <div className="ms-balance-limit">
-          <div className="ms-limit-track">
+        <div className="ms-invoice-split">
+          <div
+            className="ms-invoice-split-track"
+            role="img"
+            aria-label={`Fatura do cartão ${mask(formatCurrency(invoice))}, livre ${mask(formatCurrency(remaining))}`}
+          >
             <span
-              className={`ms-limit-fill${usedPct >= 100 ? ' over' : ''}`}
-              style={{ width: `${Math.min(100, usedPct)}%` }}
+              className={`ms-invoice-split-fill${remaining < 0 ? ' over' : ''}`}
+              style={{ width: `${invoicePct}%` }}
             />
           </div>
-          <div className="ms-delta-line">
-            <span className={`ms-delta ${statusTone}`}>{usedPct}% usado</span>
+          <div className="ms-invoice-split-legend">
             <span>
-              {mask(formatCurrency(spentNoWallet))} de {mask(formatCurrency(available))}
+              <small>Fatura do cartão</small>
+              <b>{mask(formatCurrency(invoice))}</b>
+            </span>
+            <span className="ms-right">
+              <small>{remaining < 0 ? 'Passou do limite' : 'Livre'}</small>
+              <b className={remaining < 0 ? 'ms-neg' : undefined}>{mask(formatCurrency(Math.abs(remaining)))}</b>
             </span>
           </div>
         </div>
 
-        <div className="ms-wallets">
-          <div className="ms-wallets-head">
-            <b>Saldo por conta</b>
-          </div>
-          <div className="ms-wallet-grid">
-            {[
-              { name: 'Salário', value: salaryLeft, hint: 'restante' },
-              { name: 'VR', value: voucherLeft, hint: 'restante' },
-              { name: 'Carteira', value: wallet, hint: 'saldo' },
-            ].map((w) => (
-              <div key={w.name} className="ms-wallet">
-                <span className="ms-wallet-name">{w.name}</span>
-                <span className="ms-wallet-value">{mask(formatCurrency(w.value))}</span>
-                <span className={`ms-wallet-hint${w.value < 0 ? ' neg' : ''}`}>
-                  {w.value < 0 ? 'no vermelho' : w.hint}
-                </span>
-              </div>
-            ))}
-          </div>
-        </div>
-
-        <div className="ms-balance-actions">
-          <button type="button" className="ms-btn ms-btn-ink ms-btn-lg" onClick={newExpense}>
-            <MinusIcon />
-            Gasto
-          </button>
-          <button type="button" className="ms-btn ms-btn-lg" onClick={() => setIncomeOpen(true)}>
-            <PlusIcon />
-            Receita
-          </button>
+        <div className="ms-accounts">
+          {[
+            { name: 'Salário', value: salaryLeft, hint: 'restante' },
+            { name: 'VR', value: voucherLeft, hint: 'restante' },
+            { name: 'Carteira', value: wallet, hint: 'saldo' },
+          ].map((w) => (
+            <div key={w.name} className="ms-account-row">
+              <span className="ms-account-name">{w.name}</span>
+              <span className={`ms-account-hint${w.value < 0 ? ' neg' : ''}`}>
+                {w.value < 0 ? 'no vermelho' : w.hint}
+              </span>
+              <span className={`ms-account-value${w.value < 0 ? ' neg' : ''}`}>{mask(formatCurrency(w.value))}</span>
+            </div>
+          ))}
         </div>
       </section>
 
-      {/* ================= O dia: aulas de hoje e próximos eventos ================= */}
-      <div className="span-4 ms-stack">
-        <section className="ms-card ms-day-cards">
-          <div className="ms-card-head">
-            <div>
-              <h3 className="ms-card-title">Aulas de hoje</h3>
-              <span className="ms-muted">{todayLabel}</span>
-            </div>
-            <div className="ms-card-actions">
-              <Link className="ms-btn ms-btn-ghost" to="/agenda">
-                Agenda
-              </Link>
-            </div>
-          </div>
-          {todayClasses.length === 0 ? (
-            <p className="empty">Sem aulas hoje.</p>
-          ) : (
-            todayClasses.map((c) => {
-              const [startStr, endStr] = c.time.split('–');
-              const [sh, sm] = startStr.split(':').map(Number);
-              const [eh, em] = endStr.split(':').map(Number);
-              const ongoing = nowMinutes >= sh * 60 + sm && nowMinutes < eh * 60 + em;
-              const done = nowMinutes >= eh * 60 + em;
-              const subj = subjects.find((s) => s.name === c.name);
-              return (
-                <div key={c.time} className={`ms-row${done ? ' ms-row-muted' : ''}`}>
-                  <span className="ms-row-time">{c.time}</span>
-                  <span className="ms-row-name">
-                    {c.name}
-                    {subj && <span className="ms-row-sub">{subj.progress}% concluído</span>}
-                  </span>
-                  {ongoing && <span className="ms-chip ms-chip-ok">Agora</span>}
-                  {done && <span className="ms-chip">Concluída</span>}
-                </div>
-              );
-            })
-          )}
-        </section>
-
-        <section className="ms-card ms-day-cards">
-          <div className="ms-card-head">
-            <h3 className="ms-card-title">Próximos eventos</h3>
-            <div className="ms-card-actions">
-              <Link className="ms-btn ms-btn-ghost" to="/agenda">
-                Abrir
-              </Link>
-            </div>
-          </div>
-          {upcomingEvents.length === 0 ? (
-            <p className="empty">Nenhum evento nos próximos 30 dias.</p>
-          ) : (
-            upcomingEvents.map((ev) => (
-              <div key={ev.id} className="ms-row">
-                <span className="ms-row-flag" style={{ background: CATEGORY_COLORS[ev.category] }} />
-                <span className="ms-row-name">
-                  {ev.title}
-                  <span className="ms-row-sub">
-                    {CATEGORY_LABELS[ev.category]}
-                    {ev.time ? ` · ${ev.time}` : ''}
-                  </span>
-                </span>
-                <span className={`ms-chip${ev.daysLeft <= 1 ? ' ms-chip-danger' : ''}`}>
-                  {shortCountdown(ev.daysLeft)}
-                </span>
-              </div>
-            ))
-          )}
-        </section>
-      </div>
-
-      {/* ================= Pendências: provas e tarefas ================= */}
-      <div className="span-4 ms-stack">
-        <section className="ms-card ms-day-cards">
-          <div className="ms-card-head">
-            <h3 className="ms-card-title">Próximas provas</h3>
-            <div className="ms-card-actions">
-              <Link className="ms-btn ms-btn-ghost" to="/estudos/provas">
-                Abrir
-              </Link>
-            </div>
-          </div>
-          {upcomingExams.length === 0 ? (
-            <p className="empty">Nenhuma prova agendada.</p>
-          ) : (
-            upcomingExams.map((exam) => {
-              const subj = subjectById(exam.subjectId);
-              return (
-                <Link key={exam.id} className="ms-row" to="/estudos/provas">
-                  <span className="ms-row-name">
-                    {exam.title}
-                    <span className="ms-row-sub">{subj?.name ?? 'Sem matéria'}</span>
-                  </span>
-                  <span className={`ms-chip${exam.daysLeft <= 3 ? ' ms-chip-danger' : ''}`}>
-                    {shortCountdown(exam.daysLeft)}
-                  </span>
-                </Link>
-              );
-            })
-          )}
-        </section>
-
-        <section className="ms-card ms-day-cards">
-          <div className="ms-card-head">
-            <div>
-              <h3 className="ms-card-title">Tarefas pendentes</h3>
-              {(studies?.totals.pendingTaskCount ?? 0) > pendingTasks.length && (
-                <span className="ms-muted">{studies?.totals.pendingTaskCount} no total</span>
-              )}
-            </div>
-            <div className="ms-card-actions">
-              <Link className="ms-btn ms-btn-ghost" to="/estudos/tarefas">
-                Abrir
-              </Link>
-            </div>
-          </div>
-          {pendingTasks.length === 0 ? (
-            <p className="empty">Nenhuma tarefa pendente.</p>
-          ) : (
-            pendingTasks.map((task) => {
-              const days = task.dueDate ? daysUntil(task.dueDate) : null;
-              const subj = subjectById(task.subjectId);
-              return (
-                <div key={task.id} className="ms-row">
-                  <span className="ms-row-name">
-                    {task.title}
-                    <span className="ms-row-sub">{subj?.name ?? 'Sem matéria'}</span>
-                  </span>
-                  {days !== null && (
-                    <span className={`ms-chip${days <= 0 ? ' ms-chip-danger' : ''}`}>
-                      {shortCountdown(days)}
-                    </span>
-                  )}
-                </div>
-              );
-            })
-          )}
-        </section>
-      </div>
-
-      {/* ================= Detalhe financeiro ================= */}
-      {/* Cards de lista têm cabeçalho com divisória; os de número/gráfico
-          (saldo, cartão, meses), cabeçalho limpo. */}
-      <section className="ms-card span-8">
+      {/* ================= Últimos lançamentos ================= */}
+      <section className="ms-card span-4">
         <div className="ms-card-head">
           <h3 className="ms-card-title">Últimos lançamentos</h3>
           <div className="ms-card-actions">
@@ -473,105 +398,78 @@ export function DashboardPage() {
             </Link>
           </div>
         </div>
-        <div className="ms-card-body" style={{ paddingTop: 8 }}>
-          {recentEntries.length === 0 ? (
-            <div className="empty ms-empty-cta">
-              <span>Nenhum lançamento este mês.</span>
-              <button type="button" className="ms-btn" onClick={newExpense}>
-                <MinusIcon />
-                Lançar gasto
-              </button>
-            </div>
-          ) : (
-            <table className="ms-table">
-              <thead>
-                <tr>
-                  <th>Lançamento</th>
-                  <th className="hide-sm">Categoria</th>
-                  <th className="hide-sm">Conta</th>
-                  <th className="num">Valor</th>
-                  <th className="hide-sm">Tipo</th>
-                  <th className="num">Data</th>
-                </tr>
-              </thead>
-              <tbody>
-                {recentEntries.map((entry) => {
-                  const cat = entry.categoryId ? categoryById.get(entry.categoryId) : undefined;
-                  const account = accounts.find((a) => a.id === entry.accountId);
-                  const isIncome = entry.kind === 'income';
-                  return (
-                    <tr key={`${entry.kind}-${entry.id}`}>
-                      <td>
-                        <span className="ms-table-name">
-                          <BrandIcon
-                            description={entry.description}
-                            fallbackColor={isIncome ? 'var(--ok)' : cat?.color}
-                            size={26}
-                          />
-                          <span>{entry.description}</span>
-                        </span>
-                      </td>
-                      <td className="ms-table-muted hide-sm">{isIncome ? 'Receita' : (cat?.name ?? 'Sem categoria')}</td>
-                      <td className="ms-table-muted hide-sm">{account?.name ?? '—'}</td>
-                      <td className={`num ${isIncome ? 'ms-pos' : ''}`}>
-                        {hideValues ? '••••' : `${isIncome ? '+' : '−'}${formatCurrency(entry.amount)}`}
-                      </td>
-                      <td className="hide-sm">
-                        <span className={`ms-status ${isIncome ? 'ms-status-in' : 'ms-status-out'}`}>
-                          {isIncome ? 'Entrada' : 'Saída'}
-                        </span>
-                      </td>
-                      <td className="num ms-table-muted">{formatDayMonth(entry.date)}</td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          )}
-        </div>
+        {recentEntries.length === 0 ? (
+          <div className="empty ms-empty-cta">
+            <span>Nenhum lançamento este mês.</span>
+            <button type="button" className="ms-btn" onClick={newExpense}>
+              <MinusIcon />
+              Lançar gasto
+            </button>
+          </div>
+        ) : (
+          <div className="ms-home-list">
+            {recentEntries.map((entry) => {
+              const isIncome = entry.kind === 'income';
+              const cat = entry.categoryId ? categoryById.get(entry.categoryId) : undefined;
+              const account = accounts.find((a) => a.id === entry.accountId);
+              const group = isIncome ? (account?.name ?? 'Receita') : (cat?.name ?? 'Sem categoria');
+              return (
+                <Link key={`${entry.kind}-${entry.id}`} className="ms-row" to="/financas/lancamentos">
+                  <BrandIcon
+                    description={entry.description}
+                    fallbackColor={isIncome ? 'var(--ok)' : cat?.color}
+                    size={32}
+                  />
+                  <span className="ms-row-name">
+                    {entry.description}
+                    <span className="ms-row-sub">
+                      {group} · {entryDayLabel(entry.date, today)}
+                    </span>
+                  </span>
+                  <span className={`ms-row-amount${isIncome ? ' ms-pos' : ''}`}>
+                    {hideValues ? '••••' : `${isIncome ? '+' : '−'}${formatCurrency(entry.amount)}`}
+                  </span>
+                </Link>
+              );
+            })}
+          </div>
+        )}
       </section>
 
-      <div className="span-4 ms-stack">
-        <section className="ms-card">
-          <div className="ms-card-head ms-card-head-plain">
-            <h3 className="ms-card-title">Cartão</h3>
-            <div className="ms-card-actions">
-              <span className="ms-invoice-total">{mask(formatCurrency(invoice))}</span>
-            </div>
+      {/* ================= Próximos dias da faculdade ================= */}
+      <section className="ms-card span-4">
+        <div className="ms-card-head">
+          <h3 className="ms-card-title">Próximos dias</h3>
+          <div className="ms-card-actions">
+            <Link className="ms-btn ms-btn-ghost" to="/agenda">
+              Agenda
+            </Link>
           </div>
-          <div className="ms-card-body">
-            <div className="ms-invoice-bar">
-              <span className="ms-invoice-fixed" style={{ width: `${fixedPct}%` }} />
-              <span
-                className="ms-invoice-variable"
-                style={{ width: `${invoice > 0 ? 100 - fixedPct : 0}%` }}
-              />
-            </div>
-            <div className="ms-invoice-legend">
-              <span>
-                <i className="ms-dot ms-dot-fixed" />
-                Fixos <b>{mask(formatCurrency(fixed))}</b>
-              </span>
-              <span>
-                <i className="ms-dot ms-dot-variable" />
-                Variáveis <b>{mask(formatCurrency(variable))}</b>
-              </span>
-            </div>
+        </div>
+        {dayGroups.length === 0 ? (
+          <p className="empty">Nada marcado para os próximos {AHEAD_DAYS} dias.</p>
+        ) : (
+          <div className="ms-home-list">
+            {dayGroups.map((g) => (
+              <div key={g.label}>
+                <div className="ms-day-label">{g.label}</div>
+                {g.items.map((it) => (
+                  <Link key={it.key} className={`ms-row${it.muted ? ' ms-row-muted' : ''}`} to={it.to}>
+                    <span className="ms-row-time">{it.time ?? '—'}</span>
+                    <span className="ms-row-name">
+                      {it.title}
+                      {it.sub && <span className="ms-row-sub">{it.sub}</span>}
+                    </span>
+                    <span className={`ms-chip ms-chip-${it.tone}`}>{it.chip}</span>
+                  </Link>
+                ))}
+              </div>
+            ))}
           </div>
-        </section>
+        )}
+      </section>
 
-        <MonthBars months={months} year={year} month={month} mask={mask} />
-      </div>
-
-      {incomeOpen && (
-        <IncomeFormModal
-          title="Nova receita"
-          accounts={accounts}
-          onCancel={() => setIncomeOpen(false)}
-          onSubmit={handleCreateIncome}
-        />
-      )}
+      <MonthBars months={months} year={year} month={month} mask={mask} />
     </div>
   );
 }
-

@@ -36,8 +36,9 @@ export interface FinancasCtx {
   walletAccountId?: string;
   openModal: (modal: ModalState) => void;
   reload: () => void;
-  deleteExpense: (id: string) => Promise<void>;
-  deleteIncome: (id: string) => Promise<void>;
+  /** true se apagou; false se você cancelou na confirmação. */
+  deleteExpense: (id: string) => Promise<boolean>;
+  deleteIncome: (id: string) => Promise<boolean>;
 }
 
 export function useFinancas(): FinancasCtx {

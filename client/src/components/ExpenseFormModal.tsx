@@ -18,6 +18,8 @@ interface Props {
   onSkip?: () => void;
   /** Quando definido, mostra um botão "Aceitar todos" (lança este e os demais do lote sem revisar um a um). */
   onAcceptAll?: () => Promise<void>;
+  /** Na edição: o "Excluir" que antes ficava no menu da linha. */
+  onDelete?: () => Promise<void>;
 }
 
 /** Conta padrão para lançamentos sem conta definida (compra no cartão). */
@@ -39,6 +41,7 @@ export function ExpenseFormModal({
   onSubmit,
   onSkip,
   onAcceptAll,
+  onDelete,
 }: Props) {
   const [description, setDescription] = useState(initial?.description ?? '');
   const [amount, setAmount] = useState(
@@ -234,6 +237,16 @@ export function ExpenseFormModal({
           {error && <div className="alert alert-error">{error}</div>}
 
           <div className="modal-actions">
+            {onDelete && (
+              <button
+                type="button"
+                className="btn-ghost btn-danger-text"
+                onClick={() => void onDelete()}
+                disabled={submitting}
+              >
+                Excluir
+              </button>
+            )}
             <button type="button" className="btn-ghost" onClick={close} disabled={acceptingAll}>
               Cancelar
             </button>

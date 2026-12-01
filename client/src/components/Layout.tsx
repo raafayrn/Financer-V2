@@ -163,7 +163,7 @@ function TabPills({
 }
 
 /** Barra do topo: saudação, campo do assistente e utilitários. */
-function TopBar({ pendingIngestions }: { pendingIngestions: number }) {
+function TopBar({ pendingIngestions, isHome }: { pendingIngestions: number; isHome: boolean }) {
   const { user } = useAuth();
   const { theme, toggleTheme } = useTheme();
   const { openChat } = useQuickActions();
@@ -183,7 +183,8 @@ function TopBar({ pendingIngestions }: { pendingIngestions: number }) {
         <span className="ms-avatar" aria-hidden="true">
           {firstName.slice(0, 1).toUpperCase() || 'O'}
         </span>
-        <span className="ms-topbar-hello">Olá, {firstName}</span>
+        {/* No Início do celular a saudação já está no título logo abaixo. */}
+        <span className={`ms-topbar-hello${isHome ? ' ms-hide-mobile' : ''}`}>Olá, {firstName}</span>
       </div>
 
       <form className="ms-command" onSubmit={submit} role="search">
@@ -338,16 +339,19 @@ function Shell() {
   const pendingIngestions = usePendingIngestions();
 
   // O Início cumprimenta, como no print de referência; o resto mostra a aba.
-  const title = entry.to === '/' ? `${greeting()}, ${firstName}` : (tab?.label ?? entry.title ?? entry.label);
+  const isHome = entry.to === '/';
+  const title = isHome ? `${greeting()}, ${firstName}` : (tab?.label ?? entry.title ?? entry.label);
   const subtitle = tab?.subtitle ?? entry.subtitle;
 
   return (
     <div className="ms-app">
-      <TopBar pendingIngestions={pendingIngestions} />
+      <TopBar pendingIngestions={pendingIngestions} isHome={isHome} />
       <div className="ms-frame">
         <Rail />
         <main className="ms-stage">
-          <div className="ms-page-head">
+          {/* No Início, o celular junta saudação e mês numa linha só: o saldo
+              precisa aparecer inteiro sem rolar. */}
+          <div className={`ms-page-head${isHome ? ' ms-page-head-home' : ''}`}>
             <div className="ms-page-titles">
               <h1 className="ms-page-title">{title}</h1>
               {subtitle && <p className="ms-page-subtitle">{subtitle}</p>}
