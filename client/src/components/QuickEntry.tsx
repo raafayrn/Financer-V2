@@ -44,6 +44,22 @@ function BackspaceIcon() {
   );
 }
 
+function ChevronIcon() {
+  return (
+    <svg className="qe-chevron" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="m6 9 6 6 6-6" />
+    </svg>
+  );
+}
+
+function SmallCheckIcon() {
+  return (
+    <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="m5 12.5 4.5 4.5L19 7.5" />
+    </svg>
+  );
+}
+
 function CheckIcon() {
   return (
     <svg viewBox="0 0 24 24" width="30" height="30" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -61,6 +77,7 @@ export function QuickEntry({ categories, accounts, onClose, onSaved, onMoreDetai
   const [closing, setClosing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [bump, setBump] = useState(0);
+  const [pickerOpen, setPickerOpen] = useState(false);
   const descRef = useRef<HTMLInputElement>(null);
 
   const amount = cents / 100;
@@ -85,6 +102,7 @@ export function QuickEntry({ categories, accounts, onClose, onSaved, onMoreDetai
 
   const missing =
     cents === 0 ? 'Digite o valor' : kind === 'out' && !categoryId ? 'Escolha a categoria' : null;
+  const needsCategory = missing === 'Escolha a categoria';
 
   const submit = useCallback(async () => {
     if (missing || phase !== 'editing') return;
@@ -130,9 +148,11 @@ export function QuickEntry({ categories, accounts, onClose, onSaved, onMoreDetai
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
       if (e.key === 'Escape') {
-        close();
+        if (pickerOpen) setPickerOpen(false);
+        else close();
         return;
       }
+      if (pickerOpen) return;
       if (document.activeElement === descRef.current) {
         if (e.key === 'Enter') {
           e.preventDefault();
@@ -147,7 +167,7 @@ export function QuickEntry({ categories, accounts, onClose, onSaved, onMoreDetai
     }
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [close, press, submit, phase]);
+  }, [close, press, submit, phase, pickerOpen]);
 
   // Sem rolar a página por trás enquanto a folha está aberta.
   useEffect(() => {
@@ -245,24 +265,23 @@ export function QuickEntry({ categories, accounts, onClose, onSaved, onMoreDetai
             />
 
             {kind === 'out' && (
-              <div className="qe-cats" role="radiogroup" aria-label="Categoria">
-                {categories.map((c) => (
-                  <button
-                    key={c.id}
-                    type="button"
-                    role="radio"
-                    aria-checked={c.id === categoryId}
-                    className={`qe-cat${c.id === categoryId ? ' active' : ''}`}
-                    onClick={() => setCategoryId((cur) => (cur === c.id ? null : c.id))}
-                  >
-                    <span className="qe-cat-dot" style={{ background: c.color }} />
-                    {c.name}
-                  </button>
-                ))}
-                {categories.length === 0 && (
-                  <span className="qe-cats-empty">Crie categorias em Ajustes para escolher aqui.</span>
+              <button
+                type="button"
+                className={`qe-cat-field${category ? ' qe-filled' : ''}`}
+                aria-haspopup="listbox"
+                aria-expanded={pickerOpen}
+                onClick={() => setPickerOpen(true)}
+              >
+                {category ? (
+                  <>
+                    <span className="qe-cat-dot" style={{ background: category.color }} />
+                    <span className="qe-cat-name">{category.name}</span>
+                  </>
+                ) : (
+                  <span className="qe-cat-name">Categoria</span>
                 )}
-              </div>
+                <ChevronIcon />
+              </button>
             )}
 
             {error && <div className="qe-error" role="alert">{error}</div>}
@@ -291,14 +310,55 @@ export function QuickEntry({ categories, accounts, onClose, onSaved, onMoreDetai
             <button
               type="button"
               className="qe-submit"
-              disabled={!!missing || phase === 'saving'}
-              onClick={() => void submit()}
+              // "Escolha a categoria" não é um beco: o toque abre a lista.
+              disabled={(!!missing && !needsCategory) || phase === 'saving'}
+              onClick={() => (needsCategory ? setPickerOpen(true) : void submit())}
             >
               {phase === 'saving'
                 ? 'Lançando…'
                 : (missing ?? (kind === 'out' ? 'Lançar gasto' : 'Lançar entrada'))}
             </button>
           </>
+        )}
+
+        {/* Lista de categorias: cobre a folha inteira, uma por linha. Tocar
+            escolhe e volta — o próximo passo natural é "Lançar gasto". */}
+        {pickerOpen && (
+          <div className="qe-picker" role="dialog" aria-label="Escolher categoria">
+            <div className="qe-picker-head">
+              <button type="button" className="qe-close" aria-label="Voltar" onClick={() => setPickerOpen(false)}>
+                <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="m15 6-6 6 6 6" />
+                </svg>
+              </button>
+              <strong>Categoria</strong>
+              <span className="qe-picker-amount">{formatCurrency(amount)}</span>
+            </div>
+            <ul className="qe-picker-list" role="listbox" aria-label="Categorias">
+              {categories.map((c) => {
+                const selected = c.id === categoryId;
+                return (
+                  <li key={c.id} role="option" aria-selected={selected}>
+                    <button
+                      type="button"
+                      className={`qe-picker-item${selected ? ' active' : ''}`}
+                      onClick={() => {
+                        setCategoryId(c.id);
+                        setPickerOpen(false);
+                      }}
+                    >
+                      <span className="qe-cat-dot qe-cat-dot-lg" style={{ background: c.color }} />
+                      <span className="qe-cat-name">{c.name}</span>
+                      {selected && <SmallCheckIcon />}
+                    </button>
+                  </li>
+                );
+              })}
+              {categories.length === 0 && (
+                <li className="qe-cats-empty">Crie categorias em Ajustes para escolher aqui.</li>
+              )}
+            </ul>
+          </div>
         )}
       </div>
     </div>
