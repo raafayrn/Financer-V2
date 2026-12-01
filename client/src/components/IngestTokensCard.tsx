@@ -46,15 +46,17 @@ function ShortcutGuide({ token }: { token: string | null }) {
       <div className="hint" style={{ marginTop: 8 }}>
         <p>
           O iPhone não deixa nenhum app ler a notificação do Nubank. O que funciona é a automação
-          “Transação” do Atalhos: ela roda quando você paga com o cartão da Carteira (Apple Pay),
+          “Carteira” do Atalhos: ela roda quando você paga com o cartão da Carteira (Apple Pay),
           pergunta o que foi e lança aqui. Cartão físico e compra online não disparam.
         </p>
         <ol style={{ paddingLeft: 18, display: 'grid', gap: 6 }}>
           <li>Crie um token acima (ex.: “iPhone”) e copie.</li>
           <li>
-            No app Atalhos: <b>Automação → Nova automação → Transação</b>. Em Cartões, marque o
-            Nubank; deixe todas as categorias. Escolha <b>Executar Imediatamente</b> e{' '}
-            <b>Nova Automação em Branco</b>.
+            No app Atalhos: <b>Automação → Nova automação → Carteira</b> (em inglês,
+            “Wallet”; em versões antigas do iOS, “Transação”). Em Cartões, marque o Nubank; deixe
+            todas as categorias. Escolha <b>Executar Imediatamente</b> e{' '}
+            <b>Nova Automação em Branco</b>. Se o Nubank não aparecer, o cartão ainda não está na
+            Carteira.
           </li>
           <li>
             <b>Obter Conteúdo do URL</b>: <code>{origin}/api/expenses/ingest/categories</code>.
@@ -78,7 +80,7 @@ function ShortcutGuide({ token }: { token: string | null }) {
               {field('source', 'texto “wallet_shortcut”')}
               {field('amount', 'variável Valor (da Entrada do Atalho)')}
               {field('merchant', 'variável Comerciante')}
-              {field('card', 'variável Cartão')}
+              {field('card', 'variável Cartão ou Passe (Nome)')}
               {field('description', 'Entrada Fornecida')}
               {field('category', 'Item Escolhido')}
               {field('confirm', 'Booleano, ligado')}

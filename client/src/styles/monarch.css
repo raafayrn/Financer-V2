@@ -439,7 +439,9 @@ body {
 .ms-grid-main-side {
   display: grid;
   gap: 16px;
-  grid-template-columns: 1fr;
+  /* minmax(0, …): com 1fr puro a coluna cresce até o conteúdo mais largo e
+     Ajustes passava da tela do celular. */
+  grid-template-columns: minmax(0, 1fr);
 }
 .ms-stack { display: flex; flex-direction: column; gap: 16px; }
 @media (min-width: 880px) {

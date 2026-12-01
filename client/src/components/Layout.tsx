@@ -228,6 +228,16 @@ function TopBar({ pendingIngestions }: { pendingIngestions: number }) {
           <BellIcon />
           {pendingIngestions > 0 && <span className="ms-round-btn-dot" />}
         </button>
+        {/* No desktop Ajustes mora no pé do trilho; no celular o trilho some e o
+            dock só cabe as cinco seções, então a engrenagem vem para cá. */}
+        <button
+          className="ms-round-btn ms-only-mobile"
+          title="Ajustes"
+          aria-label="Ajustes"
+          onClick={() => navigate('/ajustes')}
+        >
+          <GearIcon />
+        </button>
       </div>
     </header>
   );
