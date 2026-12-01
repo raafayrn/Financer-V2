@@ -2,16 +2,19 @@ import {
   createContext,
   useCallback,
   useContext,
+  useEffect,
   useMemo,
   useRef,
   useState,
   type ReactNode,
 } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { api } from '../api/client';
 import type { Account, Category, ChatPreview, ExpenseInput } from '../api/types';
 import { emitDataChanged } from '../lib/dataEvents';
 import { ChatPanel } from './ChatPanel';
 import { ExpenseFormModal } from './ExpenseFormModal';
+import { QuickEntry, type QuickEntryDraft } from './QuickEntry';
 
 /**
  * Ações globais da casca: o botão "+" do dock (novo gasto) e o assistente,
@@ -41,6 +44,10 @@ export function QuickActionsProvider({ children }: { children: ReactNode }) {
   const [pending, setPending] = useState<{ id: number; text: string } | null>(null);
   const pendingId = useRef(0);
   const [expenseOpen, setExpenseOpen] = useState(false);
+  // O "+" abre o lançamento rápido; "Mais detalhes" passa para o formulário
+  // completo levando o que já foi digitado.
+  const [quickOpen, setQuickOpen] = useState(false);
+  const [expenseDraft, setExpenseDraft] = useState<QuickEntryDraft | null>(null);
   const [batch, setBatch] = useState<BatchState | null>(null);
   const [lists, setLists] = useState<{ categories: Category[]; accounts: Account[] } | null>(null);
 
@@ -68,12 +75,19 @@ export function QuickActionsProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const newExpense = useCallback(() => {
-    void loadLists().then(() => setExpenseOpen(true));
+    void loadLists().then(() => setQuickOpen(true));
   }, [loadLists]);
+
+  function openFullForm(draft: QuickEntryDraft) {
+    setQuickOpen(false);
+    setExpenseDraft(draft);
+    setExpenseOpen(true);
+  }
 
   async function handleCreateExpense(input: ExpenseInput) {
     await api.createExpense(input);
     setExpenseOpen(false);
+    setExpenseDraft(null);
     emitDataChanged();
   }
 
@@ -130,12 +144,34 @@ export function QuickActionsProvider({ children }: { children: ReactNode }) {
         />
       )}
 
+      {quickOpen && lists && (
+        <QuickEntry
+          categories={lists.categories}
+          accounts={lists.accounts}
+          onClose={() => setQuickOpen(false)}
+          onSaved={emitDataChanged}
+          onMoreDetails={openFullForm}
+        />
+      )}
+
       {expenseOpen && lists && (
         <ExpenseFormModal
           title="Novo gasto"
           categories={lists.categories}
           accounts={lists.accounts}
-          onCancel={() => setExpenseOpen(false)}
+          initial={
+            expenseDraft
+              ? {
+                  description: expenseDraft.description,
+                  ...(expenseDraft.amount > 0 ? { amount: expenseDraft.amount } : {}),
+                  categoryId: expenseDraft.categoryId,
+                }
+              : undefined
+          }
+          onCancel={() => {
+            setExpenseOpen(false);
+            setExpenseDraft(null);
+          }}
           onSubmit={handleCreateExpense}
         />
       )}
@@ -165,4 +201,18 @@ export function useQuickActions(): QuickActionsValue {
   const ctx = useContext(QuickActionsContext);
   if (!ctx) throw new Error('useQuickActions deve ser usado dentro de QuickActionsProvider.');
   return ctx;
+}
+
+/**
+ * Rota /lancar: abre o lançamento rápido sobre o Início. É o endereço que um
+ * atalho do iPhone (toque duplo atrás) pode abrir direto.
+ */
+export function QuickEntryRoute() {
+  const { newExpense } = useQuickActions();
+  const navigate = useNavigate();
+  useEffect(() => {
+    newExpense();
+    navigate('/', { replace: true });
+  }, [newExpense, navigate]);
+  return null;
 }

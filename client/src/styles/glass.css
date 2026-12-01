@@ -1102,3 +1102,274 @@ a.ms-row:focus-visible {
   .ms-home > .ms-stack > .ms-card { flex: none; }
 }
 .ms-empty-cta { display: flex; flex-direction: column; align-items: center; gap: 12px; }
+
+/* =========================================================================
+   Lançamento rápido (QuickEntry)
+   Folha cheia no celular, cartão centrado no computador. Só transform e
+   opacity animam — nada de background em transition (o tema congela).
+   ========================================================================= */
+.qe-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: rgba(10, 7, 5, 0.55);
+  animation: qe-fade-in 0.18s ease-out;
+}
+.qe-backdrop.qe-closing { animation: qe-fade-out 0.18s ease-in forwards; }
+.qe-closing .qe-sheet { animation: qe-sheet-out 0.18s ease-in forwards; }
+
+.qe-sheet {
+  width: min(400px, 100%);
+  max-height: 100%;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 16px 18px 20px;
+  border-radius: 28px;
+  background: var(--surface-solid);
+  border: 1px solid var(--glass-edge);
+  box-shadow: var(--shadow-float);
+  color: var(--text);
+  animation: qe-sheet-in 0.32s cubic-bezier(0.2, 0.9, 0.25, 1.1);
+}
+
+.qe-top { display: flex; justify-content: space-between; align-items: center; }
+.qe-chip-btn {
+  height: 32px;
+  padding: 0 14px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border-strong);
+  background: none;
+  color: var(--text-muted);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.qe-close {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  border: none;
+  display: grid;
+  place-items: center;
+  background: var(--bar-idle);
+  color: var(--text);
+  cursor: pointer;
+}
+
+/* Orbe: o mesmo do campo do assistente, em tamanho de herói. */
+.qe-hero {
+  position: relative;
+  height: 112px;
+  display: grid;
+  place-items: center;
+}
+.qe-orb,
+.qe-orb-glow {
+  position: absolute;
+  width: 96px;
+  height: 96px;
+  border-radius: 50%;
+}
+.qe-orb {
+  background:
+    radial-gradient(circle at 32% 28%, rgba(255, 255, 255, 0.55) 0%, transparent 38%),
+    conic-gradient(from 200deg, var(--primary), var(--feature), var(--chart-1), var(--primary));
+  animation: qe-spin 14s linear infinite;
+}
+.qe-orb-glow {
+  background: radial-gradient(circle, var(--accent-soft) 0%, transparent 70%);
+  transform: scale(1.9);
+  animation: qe-breathe 3.2s ease-in-out infinite;
+}
+.qe-in .qe-orb { animation-duration: 9s; animation-direction: reverse; }
+.qe-done .qe-orb { animation: qe-spin 1.2s cubic-bezier(0.2, 0.8, 0.2, 1) 1, qe-pop 0.5s ease-out; }
+.qe-check {
+  position: relative;
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: var(--ok);
+  color: var(--surface-solid);
+  box-shadow: 0 0 0 6px var(--surface-solid);
+  animation: qe-pop 0.45s cubic-bezier(0.2, 0.9, 0.3, 1.4) 0.15s both;
+}
+
+/* No celular a folha ocupa a tela toda: o "Registrado" fica no meio dela. */
+.qe-done .qe-hero { margin-top: auto; }
+.qe-done .qe-success { margin-bottom: auto; }
+.qe-success {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 0 18px;
+  text-align: center;
+  animation: qe-rise 0.35s ease-out 0.2s both;
+}
+.qe-success strong { font-size: 26px; letter-spacing: -0.02em; }
+.qe-success span { color: var(--text-muted); font-size: 15px; font-variant-numeric: tabular-nums; }
+
+/* Saída / Entrada */
+.qe-kind {
+  align-self: center;
+  display: inline-flex;
+  padding: 3px;
+  gap: 2px;
+  border-radius: var(--radius-pill);
+  background: var(--bar-idle);
+}
+.qe-kind-item {
+  height: 30px;
+  padding: 0 18px;
+  border: none;
+  border-radius: var(--radius-pill);
+  background: none;
+  color: var(--text-muted);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.qe-kind-item.active { background: var(--over); color: #fff; }
+.qe-in .qe-kind-item.active { background: var(--ok); color: var(--surface-solid); }
+
+.qe-amount-wrap { display: flex; flex-direction: column; align-items: center; gap: 2px; }
+.qe-amount-label {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-faint);
+}
+.qe-amount {
+  font-size: clamp(38px, 11vw, 48px);
+  font-weight: 700;
+  letter-spacing: -0.03em;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.1;
+  animation: qe-tick 0.16s ease-out;
+}
+.qe-amount.qe-empty { color: var(--text-faint); animation: none; }
+
+.qe-desc {
+  height: 44px;
+  padding: 0 14px;
+  border-radius: 14px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 16px; /* 16px evita o zoom automático do iPhone ao focar */
+  outline: none;
+}
+.qe-desc:focus { border-color: var(--primary); }
+
+.qe-cats {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  padding: 2px 0 4px;
+  margin: 0 -18px;
+  padding-inline: 18px;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+.qe-cats::-webkit-scrollbar { display: none; }
+.qe-cat {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 34px;
+  padding: 0 13px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border-strong);
+  background: none;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.qe-cat.active { background: var(--ink); border-color: var(--ink); color: var(--ink-contrast); font-weight: 600; }
+.qe-cat-dot { width: 9px; height: 9px; border-radius: 50%; flex: none; }
+.qe-cats-empty { font-size: 13px; color: var(--text-faint); }
+
+.qe-error {
+  font-size: 13px;
+  color: var(--over);
+  background: var(--over-bg);
+  padding: 8px 12px;
+  border-radius: 12px;
+}
+
+.qe-keypad { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.qe-key {
+  height: 54px;
+  border: none;
+  border-radius: 16px;
+  background: var(--bar-idle);
+  color: var(--text);
+  font-size: 22px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  touch-action: manipulation; /* sem o atraso do toque duplo no iPhone */
+  -webkit-tap-highlight-color: transparent;
+  user-select: none;
+}
+.qe-key:active { transform: scale(0.94); }
+
+.qe-submit {
+  height: 52px;
+  border: none;
+  border-radius: var(--radius-pill);
+  background: var(--feature);
+  color: var(--feature-contrast);
+  font-size: 16px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.qe-submit:disabled { opacity: 0.45; cursor: default; }
+.qe-submit:not(:disabled):active { transform: scale(0.98); }
+
+@media (max-width: 879px) {
+  .qe-backdrop { padding: 0; place-items: end stretch; }
+  .qe-sheet {
+    width: 100%;
+    height: 100%;
+    max-height: none;
+    border-radius: 0;
+    border: none;
+    padding: max(14px, env(safe-area-inset-top)) 18px max(16px, env(safe-area-inset-bottom));
+    gap: 12px;
+  }
+  /* Teclado e botão ficam presos embaixo, ao alcance do polegar. */
+  .qe-keypad { margin-top: auto; }
+}
+@media (max-height: 700px) and (max-width: 879px) {
+  .qe-hero { height: 76px; }
+  .qe-orb, .qe-orb-glow { width: 64px; height: 64px; }
+  .qe-key { height: 46px; }
+}
+
+@keyframes qe-fade-in { from { opacity: 0; } }
+@keyframes qe-fade-out { to { opacity: 0; } }
+@keyframes qe-sheet-in { from { opacity: 0; transform: translateY(28px) scale(0.98); } }
+@keyframes qe-sheet-out { to { opacity: 0; transform: translateY(20px); } }
+@keyframes qe-spin { to { transform: rotate(360deg); } }
+@keyframes qe-breathe { 50% { transform: scale(2.2); opacity: 0.7; } }
+@keyframes qe-pop { from { transform: scale(0.4); opacity: 0; } }
+@keyframes qe-rise { from { transform: translateY(10px); opacity: 0; } }
+@keyframes qe-tick { from { transform: scale(1.04); } }
+
+@media (prefers-reduced-motion: reduce) {
+  .qe-orb, .qe-orb-glow, .qe-amount, .qe-sheet, .qe-check, .qe-success { animation: none !important; }
+}

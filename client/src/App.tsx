@@ -2,6 +2,7 @@ import { Navigate, Route, Routes } from 'react-router-dom';
 import { useAuth } from './context/AuthContext';
 import { MonthProvider } from './context/MonthContext';
 import { Layout } from './components/Layout';
+import { QuickEntryRoute } from './components/QuickActions';
 import { DashboardPage } from './pages/dashboard/DashboardPage';
 import { FinancasPage } from './pages/financas/FinancasPage';
 import { ResumoTab } from './pages/financas/ResumoTab';
@@ -80,6 +81,7 @@ export default function App() {
           {/* Categorias virou um card dentro do Resumo. */}
           <Route path="/financas/categorias" element={<Navigate to="/financas" replace />} />
           <Route path="/ajustes" element={<AjustesPage />} />
+          <Route path="/lancar" element={<QuickEntryRoute />} />
           <Route path="/saude" element={<SaudePage />} />
           <Route path="/agenda" element={<StudiesShell />}>
             <Route index element={<AgendaPage />} />
